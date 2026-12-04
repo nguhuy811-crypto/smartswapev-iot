@@ -19,6 +19,9 @@ from config import (
 )
 
 
+PBKDF2_ITERATIONS = int(os.environ.get("SMARTSWAP_PBKDF2_ITER", "120000"))
+
+
 def utc_now_iso() -> str:
     """Return current UTC timestamp in ISO-8601 format."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -31,7 +34,7 @@ def hash_password(password: str, salt: str | None = None) -> str:
         "sha256",
         password.encode("utf-8"),
         actual_salt.encode("utf-8"),
-        120_000,
+        PBKDF2_ITERATIONS,
     ).hex()
     return f"pbkdf2_sha256${actual_salt}${digest}"
 
@@ -304,7 +307,8 @@ class Database:
         )
         self.conn.row_factory = sqlite3.Row
         with self.lock:
-            self.conn.execute("PRAGMA journal_mode=WAL;")
+            if os.environ.get("SMARTSWAP_NO_WAL") != "1":
+                self.conn.execute("PRAGMA journal_mode=WAL;")
             self.conn.execute("PRAGMA foreign_keys=ON;")
             self.conn.execute("PRAGMA synchronous=NORMAL;")
             self._init_schema()

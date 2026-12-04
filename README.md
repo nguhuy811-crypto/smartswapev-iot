@@ -3,6 +3,11 @@
 > Đồ án: *Hệ thống quản lý mạng lưới tủ đổi pin tự động cho xe máy điện tích hợp xác thực QR/RFID, quản lý pin (BMS) và thanh toán tự động qua IoT.*
 > Chỉ dùng **Python 3.10+ thuần** (không cần cài thư viện) + HTML/CSS/JS thuần.
 
+### 🌐 Dùng thử ngay trên trình duyệt (mở là chạy, không cần cài đặt)
+👉 **https://nguhuy811-crypto.github.io/smartswapev/**
+
+*(Bản dùng thử nhanh chạy trực tiếp trong trình duyệt của từng người dùng — dữ liệu lưu tại máy bạn. Nếu cần đồng bộ giữa nhiều người dùng và thu dữ liệu tập trung, hãy triển khai server thật bằng nút Render bên dưới.)*
+
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/nguhuy811-crypto/smartswapev-iot)
 
 👆 **Bấm nút trên để triển khai miễn phí và nhận 1 link app công khai** (đăng nhập Render bằng GitHub → Apply → chờ vài phút).

@@ -385,7 +385,7 @@ function renderAuth() {
       <p class="lead">${tab === "register" ? "Chỉ mất 30 giây để bắt đầu đổi pin." : "Bằng số điện thoại hoặc Gmail của bạn."}</p>
       ${bioBlock}
       <button type="button" class="btn btn-primary btn-block btn-lg" onclick="guestLogin()" style="margin-bottom:6px">🚀 Dùng thử ngay — không cần đăng ký</button>
-      <div class="small muted" style="text-align:center;margin-bottom:16px">Tự tạo tài khoản khách riêng cho bạn (tặng 50.000đ + 1 pin) và vào luôn. Dữ liệu tài khoản và góp ý của bạn được lưu để nhóm phát triển đánh giá đồ án.</div>
+      <div class="small muted" style="text-align:center;margin-bottom:16px">${window.__DEMO__ ? "Tự tạo tài khoản khách riêng cho bạn (tặng 50.000đ + 1 pin) và vào luôn · bản demo chạy trực tiếp trên trình duyệt." : "Tự tạo tài khoản khách riêng cho bạn (tặng 50.000đ + 1 pin) và vào luôn. Dữ liệu tài khoản và góp ý của bạn được lưu để nhóm phát triển đánh giá đồ án."}</div>
       <div class="seg">${tabs.map(([k, ic, l]) => `<button class="${tab === k ? "active" : ""}" onclick="setAuthTab('${k}')">${icon(ic)}${l}</button>`).join("")}</div>
       ${form}
       <p id="authError" class="small" style="color:var(--danger);min-height:18px;margin:10px 0 0"></p>
@@ -957,14 +957,14 @@ PAGES.swap = () => {
     ${blocked ? `<div class="hint-box warn">⚠ Trạm này hiện ở trạng thái <b>${esc(VN[st.status] || st.status)}</b> nên tạm thời không nhận đổi pin. Vui lòng chọn trạm khác.</div>` : ""}
     <div class="ctl-grid mt"><button class="btn btn-ghost btn-lg" ${b ? "" : "disabled"} onclick="genQr()">${icon("qr")} ${state.qr ? "Tạo mã mới" : "Tạo mã QR"}</button>
       <button class="btn btn-primary btn-lg" ${b && !sw && !blocked ? "" : "disabled"} onclick="startSwap('QR')">${icon("bolt")} Quét & bắt đầu</button></div>
-    <p class="small muted" style="margin:12px 0 0">Hoặc quẹt thẻ RFID <b>${esc(state.user.rfid_uid || "—")}</b> tại tủ (Tầng 1) — phiên sẽ tự hiện ở đây.</p></div>`;
+    <p class="small muted" style="margin:12px 0 0">${window.__DEMO__ ? "Bản demo trên trình duyệt: bấm nút <b>Quét &amp; bắt đầu</b> ở trên để thực hiện đổi pin ngay." : `Hoặc quẹt thẻ RFID <b>${esc(state.user.rfid_uid || "—")}</b> tại tủ (Tầng 1) — phiên sẽ tự hiện ở đây.`}</p></div>`;
 
   const progress = `<div class="card"><div class="card-head"><h3>Tiến trình</h3>${sw ? badge(sw.state) : '<span class="badge b-gray">Chưa có phiên</span>'}</div>
     <div class="stepper">${SWAP_STEPS.map(([t, d], i) => `<div class="step ${i < active ? "done" : i === active ? "active" : ""}"><div class="s-dot">${i < active ? icon("check") : i + 1}</div><div><b>${t}</b><span>${d}</span></div></div>`).join("")}</div>
     ${sw ? `<div class="hint-box mt"><b>${esc(sw.session_code)}</b> · ${esc(sw.station_code)} · ${sw.auth_method}<br>Trả pin <b>${esc(sw.returned_battery_uid)}</b> → Ngăn <b>#${sw.return_slot_number}</b> · Nhận <b>${esc(sw.dispensed_battery_uid)}</b> ở Ngăn <b>#${sw.dispense_slot_number}</b></div>
       <div class="ctl-grid">${sw.state === "AWAITING_RETURN" ? `<button class="btn btn-warn" onclick="stepReturn('${sw.session_code}')">Giả lập: đã đặt pin cũ</button><button class="btn btn-ghost" onclick="cancelSwap('${sw.session_code}')">Hủy phiên</button>`
         : sw.state === "DISPENSING" ? `<button class="btn btn-primary" style="grid-column:span 2" onclick="stepDispense('${sw.session_code}')">Giả lập: đã lấy pin đầy & thanh toán</button>` : ""}</div>
-      <p class="small muted" style="margin:10px 0 0">Bạn cũng có thể thao tác trên <b>Bàn phần cứng Tầng 1</b> (cổng 8081) — màn hình này tự cập nhật.</p>` : `<div class="empty">${icon("qr", "ic")}<br>Tạo mã QR rồi bắt đầu để mở ngăn đổi pin</div>`}</div>`;
+      <p class="small muted" style="margin:10px 0 0">${window.__DEMO__ ? "Bấm các nút mô phỏng ở trên để hoàn tất từng bước đổi pin ngay trên trình duyệt." : "Bạn cũng có thể thao tác trên <b>Bàn phần cứng Tầng 1</b> (cổng 8081) — màn hình này tự cập nhật."}</p>` : `<div class="empty">${icon("qr", "ic")}<br>Tạo mã QR rồi bắt đầu để mở ngăn đổi pin</div>`}</div>`;
 
   return `<div class="stack"><div class="grid-2">${startCard}${progress}</div>
     <div class="card"><div class="card-head"><h3>Lịch sử đổi pin</h3><span class="sub">${state.swaps.length} phiên</span></div>
@@ -1280,6 +1280,13 @@ async function runIncStep(id, i) { try { await post(`/api/incidents/${id}/steps/
 async function toggleIncAuto(id, on) { try { await post(`/api/incidents/${id}/auto`, { enabled: !!on }); toast(on ? "Đã bật Tự động giải quyết cho sự cố" : "Đã tắt Tự động — bạn tự xử lý", "info"); await refreshCore(); } catch (e) { toast(e.message, "error"); } }
 async function setAutoDefault(on) { try { await apiFetch("/api/settings", { method: "PUT", body: JSON.stringify({ auto_resolve_default: !!on }) }); state.autoDefault = !!on; toast(on ? "Bật: sự cố mới sẽ tự động giải quyết" : "Tắt: sự cố mới chờ bạn xử lý", "info"); await refreshCore(); } catch (e) { toast(e.message, "error"); } }
 function closeIncident(id) { confirmDialog("Đóng sự cố?", "Các bước chưa làm sẽ bị bỏ qua và cảnh báo liên quan được đánh dấu đã xử lý.", "Đóng sự cố", async () => { try { await post(`/api/incidents/${id}/close`); await refreshCore(); } catch (e) { toast(e.message, "error"); } }); }
+async function demoSim(name) {
+  if (!window.DEMO) return;
+  const st = stationOf(curCode()), hot = st && st.slots.filter((s) => s.battery_uid).sort((a, b) => b.slot_temp_c - a.slot_temp_c)[0];
+  window.DEMO.sim(curCode(), name, hot ? hot.slot_number : 4);
+  toast(`Đã mô phỏng phần cứng: ${name}`, "info");
+  await refreshCore();
+}
 async function scnAct(id, i) {
   const sc = SAFETY_SCENARIOS.find((s) => s.id === id), st = stationOf(curCode()); if (!sc || !st) return;
   const m = stationMetrics(st); m.n = m.hot ? m.hot.slot_number : 1;
@@ -1320,7 +1327,9 @@ function safetyConsole() {
           : `<div class="empty">${icon("shield", "ic")}<br>Không có đề xuất — mọi thứ đang ổn định</div>`}
         <div class="rec-tools"><button class="btn btn-sm btn-ghost" onclick="cutAll()">${icon("bolt")} Master Cut-off</button><button class="btn btn-sm btn-ghost" onclick="sx('SET_BUZZER',1,{buzzer_on:false},'Đã tắt còi')">${icon("bell")} Tắt còi</button></div></div></div>
     <div class="card"><div class="card-head"><div><h3>Kịch bản sự cố &amp; cách giải quyết</h3><div class="sub">Từ mức trung bình đến tồi tệ nhất · bấm nút để thực thi trên trạm đang chọn (${esc(st.station_code)})</div></div>
-      <a class="btn btn-sm btn-ghost" href="http://${location.hostname}:8081" target="_blank">Thử tạo sự cố trên bàn phần cứng ↗</a></div>
+      ${window.__DEMO__
+        ? `<div class="demo-sim"><button class="btn btn-sm btn-danger" onclick="demoSim('thermal_runaway')">🔥 Cháy pin</button><button class="btn btn-sm btn-warn" onclick="demoSim('bms_fault')">⚠️ Lệch cell</button><button class="btn btn-sm btn-ghost" onclick="demoSim('wifi_loss')">📡 Mất mạng</button><button class="btn btn-sm btn-soft" onclick="demoSim('normal')">✅ Bình thường</button></div>`
+        : `<a class="btn btn-sm btn-ghost" href="http://${location.hostname}:8081" target="_blank">Thử tạo sự cố trên bàn phần cứng ↗</a>`}</div>
       <div class="scn-grid">${SAFETY_SCENARIOS.map((sc) => `<div class="scn-card L${sc.lvl} ${sc.id === "runaway" ? "worst" : ""}"><div class="scn-head"><span class="rc-ic">${icon(sc.ic)}</span><div><b>${sc.title}</b><div class="small muted">${sc.sign}</div></div><span class="badge ${sc.id === "runaway" ? "b-red" : sc.lvl === 2 ? "b-warn" : "b-blue"}">${sc.tag}</span></div>
         <div class="scn-risk">⚠ ${sc.risk}</div><ol>${sc.steps.map((s) => `<li>${s}</li>`).join("")}</ol>
         <div class="auto-box"><div class="ab-title">${icon("bolt")} Bấm 1 phát sẽ tự động:</div><ul>${(PB_AUTO[sc.id] || []).map((s) => `<li>${s}</li>`).join("")}</ul>
