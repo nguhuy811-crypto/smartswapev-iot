@@ -381,15 +381,16 @@ body.mobile-preview .app.is-mobile #btnPreview { display: grid; }
 .app.is-mobile .live-pill { display: none; }
 .app.is-mobile .hero-card h2 { font-size: 22px; }
 .app.is-mobile .bottom-nav {
-  display: grid; grid-template-columns: repeat(5, 1fr); align-items: end;
-  position: fixed; left: 14px; right: 14px; bottom: 14px; z-index: 30;
+  display: grid; grid-template-columns: repeat(5, 1fr); align-items: start;
+  position: fixed; left: 14px; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); z-index: 30;
   background: color-mix(in srgb, var(--surface-solid) 82%, transparent);
   backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
   border: 1px solid var(--border-strong); border-radius: 28px; padding: 9px 6px; box-shadow: var(--shadow-lg);
 }
 .bottom-nav button {
   border: none; background: none; color: var(--muted); font-size: 10.5px; font-weight: 650;
-  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 0; cursor: pointer; transition: color .2s;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 2px; cursor: pointer;
+  transition: color .2s; text-align: center; line-height: 1.2;
 }
 .bottom-nav button.active { color: var(--primary); }
 .bottom-nav button.active svg.ic { filter: drop-shadow(0 0 8px var(--primary)); }
@@ -405,18 +406,21 @@ body.mobile-preview .app.is-mobile #btnPreview { display: grid; }
 body.mobile-preview { background: radial-gradient(circle at 30% 20%, #1b2a4a, #02050d 70%); }
 body.mobile-preview::before, body.mobile-preview::after { display: none; }
 body.mobile-preview .app {
-  width: 404px; height: min(868px, calc(100vh - 40px)); margin: 20px auto; overflow-y: auto; overflow-x: hidden;
+  width: 404px; height: min(868px, calc(100vh - 40px)); margin: 20px auto; overflow: hidden;
   border-radius: 50px; border: 11px solid #0a0e16; outline: 2px solid #2b3650;
   box-shadow: 0 50px 110px rgba(0,0,0,.7), 0 0 80px -20px var(--primary);
   background:
     radial-gradient(500px 340px at 10% -5%, var(--aurora-1), transparent 62%),
     radial-gradient(500px 340px at 100% 0%, var(--aurora-2), transparent 60%), var(--bg);
-  transform: translateZ(0); scrollbar-width: none; position: relative;
+  transform: translateZ(0); position: relative;
 }
-body.mobile-preview .app::-webkit-scrollbar { display: none; }
-body.mobile-preview .shell, body.mobile-preview .auth { min-height: 100%; }
-body.mobile-preview .auth { grid-template-columns: 1fr; }
+body.mobile-preview .shell, body.mobile-preview .auth {
+  height: 100%; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  scrollbar-width: none; display: block;
+}
+body.mobile-preview .shell::-webkit-scrollbar, body.mobile-preview .auth::-webkit-scrollbar { display: none; }
 body.mobile-preview .auth-hero { display: none; }
+body.mobile-preview .bottom-nav { bottom: 14px; }
 
 /* ------------------------------------------------------------ Generic layout */
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }

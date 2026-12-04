@@ -554,7 +554,7 @@ function toggleTheme() {
 function go(page) {
   const target = canAccess(page) ? page : "home";
   state.page = target; location.hash = target; closeDrawer(); renderChrome(); renderPage();
-  window.scrollTo({ top: 0 }); $("app").scrollTop = 0;
+  window.scrollTo({ top: 0 }); $("app").scrollTop = 0; $("shell").scrollTop = 0;
 }
 
 function renderChrome() {
@@ -870,7 +870,7 @@ function drawRevenueChart() {
       c.fillStyle = cs.getPropertyValue("--text").trim(); c.fillText(Math.round(d.v / 1000) + "k", x, y - 12);
     }
   });
-  if (!data.some((d) => d.v > 0)) { c.fillStyle = muted; c.font = "500 12px Inter, sans-serif"; c.fillText("Chưa có doanh thu trong 7 ngày — hãy thử một phiên đổi pin!", w / 2, T + ih / 2 - 6); }
+  if (!data.some((d) => d.v > 0)) { c.fillStyle = muted; c.font = "500 12px Inter, sans-serif"; c.fillText(w < 360 ? "Chưa có doanh thu 7 ngày qua" : "Chưa có doanh thu trong 7 ngày — hãy thử một phiên đổi pin!", w / 2, T + ih / 2 - 6); }
 }
 AFTER.home = () => { if (isAdmin()) drawRevenueChart(); };
 
