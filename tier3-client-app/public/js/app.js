@@ -1,0 +1,1554 @@
+/* =====================================================================
+   SmartSwapEV — Tầng 3 Client App (Vanilla JS, không cần build)
+   Cấu trúc file (dễ tìm khi chỉnh sửa trong VS Code):
+     1. STATE & TIỆN ÍCH     — state, icons, format, toast, modal
+     2. API & PHIÊN          — apiFetch, refreshCore, SSE realtime
+     3. XÁC THỰC             — đăng nhập SĐT/Gmail, OTP, đăng ký, vân tay
+     4. KHUNG ỨNG DỤNG       — điều hướng, theme, xem dạng điện thoại, thông báo
+     5. CÁC TRANG            — PAGES.home / stations / swap / wallet / battery / safety / profile
+     6. KHỞI ĐỘNG
+   ===================================================================== */
+
+/* ============================ 1. STATE & TIỆN ÍCH ============================ */
+const BIO_KEY = "ssev_biometric";      // {credential_id, device_secret, method, label, name}
+const LAST_ID_KEY = "ssev_last_identifier";
+const NOTIF_KEY = "ssev_notifications";
+const FAV_KEY = "ssev_favorites";
+const DEFAULT_POS = { lat: 21.0285, lng: 105.8542 }; // Hồ Gươm (dùng khi không lấy được GPS)
+
+const state = {
+  token: localStorage.getItem("smartswapev_token") || "",
+  user: null, activeBattery: null, activeSwap: null,
+  stations: [], batteries: [], swaps: [], wallet: { wallet_balance_vnd: 0, transactions: [] },
+  alerts: [], rules: [], auditLogs: [], stats: null, devices: [],
+  history: [], selectedStation: "STN-HUST-01",
+  page: "home", qr: null, qrTimer: null,
+  alertFilter: "OPEN", authTab: "password", otpPhone: "", otpTimer: null,
+  notifications: JSON.parse(localStorage.getItem(NOTIF_KEY) || "[]"),
+  favorites: JSON.parse(localStorage.getItem(FAV_KEY) || "[]"),
+  pos: { ...DEFAULT_POS, real: false },
+  payMethod: "MOMO_QR", alarmSound: true, sse: null, lastCritAlert: 0, refreshing: false,
+  adminOverview: null, chargeSliderVal: null, countCache: {}, incidents: [], autoDefault: false, notices: [], feedback: [], fbRating: 0,
+};
+
+const IC = {
+  home: '<path d="M3 11l9-8 9 8v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z"/>',
+  pin: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+  swap: '<path d="M7 7h11l-3-3M17 17H6l3 3"/>',
+  wallet: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
+  battery: '<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  bell: '<path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 0 0 4 0"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10z"/>',
+  phone: '<rect x="7" y="2" width="10" height="20" rx="3"/><path d="M11 18h2"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 7l9 6 9-6"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="3"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  finger: '<path d="M12 11v4a4 4 0 0 1-1 2.5M8 15a8 8 0 0 0 1 3M16 9a4 4 0 0 0-8 0v1M5 12a7 7 0 0 1 .5-6M19 14a8 8 0 0 1-2 5M12 6a6 6 0 0 1 6 6c0 1.5-.2 3-.7 4.3M15 12v2a7 7 0 0 1-1 3.5"/>',
+  bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1"/>',
+  leaf: '<path d="M5 19c0-9 5-14 15-14 0 10-5 15-14 15"/><path d="M5 19c3-5 6-8 11-10"/>',
+  co2: '<path d="M12 3c4 4 6 7 6 10a6 6 0 0 1-12 0c0-3 2-6 6-10z"/>',
+  route: '<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/>',
+  star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  logout: '<path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M16 8l4 4-4 4M20 12H9"/>',
+  nav: '<path d="M3 11l18-8-8 18-2-8z"/>',
+  heart: '<path d="M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.5A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>',
+  download: '<path d="M12 3v12M7 11l5 5 5-5M4 21h16"/>',
+  gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13M12 8a3 3 0 1 1 3-3c0 1.7-1.3 3-3 3zM12 8a3 3 0 1 0-3-3c0 1.7 1.3 3 3 3z"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/>',
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  fan: '<circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7 2 0 2 3 0 5zM14 12c4 0 7 1 7 4 0 2-3 2-5 0zM12 14c0 4-1 7-4 7-2 0-2-3 0-5zM10 12c-4 0-7-1-7-4 0-2 3-2 5 0z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/>',
+};
+IC.arrowRight = '<path d="M5 12h14M13 6l6 6-6 6"/>';
+IC.thermo = '<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z"/>';
+IC.smoke = '<path d="M7 18a4 4 0 0 1-.6-7.96A5.5 5.5 0 0 1 17 8.5 4.5 4.5 0 0 1 17.5 18z"/>';
+IC.siren = '<path d="M7 18v-6a5 5 0 0 1 10 0v6M4 18h16M12 3v2M4.5 6.5l1.4 1.4M19.5 6.5l-1.4 1.4"/>';
+IC.unlock = '<rect x="5" y="11" width="14" height="10" rx="3"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>';
+function icon(name, cls = "ic") {
+  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[name] || ""}</svg>`;
+}
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtVnd = (n) => Number(n || 0).toLocaleString("vi-VN") + " đ";
+const fmtKwh = (wh) => (Number(wh || 0) / 1000).toFixed(2) + " kWh";
+const initials = (name) => (name || "?").trim().split(/\s+/).slice(-2).map((w) => w[0]).join("").toUpperCase();
+const isAdmin = () => state.user && state.user.role === "ADMIN";
+const stationOf = (code) => state.stations.find((s) => s.station_code === code);
+const fmtTime = (iso) => { if (!iso) return "-"; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }); };
+const timeAgo = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000); if (s < 60) return "Vừa xong"; if (s < 3600) return Math.floor(s / 60) + " phút trước"; if (s < 86400) return Math.floor(s / 3600) + " giờ trước"; return Math.floor(s / 86400) + " ngày trước"; };
+
+const BADGE = {
+  ONLINE: "b-green", READY: "b-green", OK: "b-green", COMPLETED: "b-green", RESOLVED: "b-green",
+  CHARGING: "b-blue", DISPENSING: "b-blue", ACKNOWLEDGED: "b-blue",
+  RESERVED: "b-warn", AWAITING_RETURN: "b-warn", FAULT: "b-warn", WARNING: "b-warn", DEGRADED: "b-warn", CELL_IMBALANCE: "b-warn", MAINTENANCE: "b-warn",
+  EMERGENCY: "b-red", QUARANTINE: "b-red", CRITICAL: "b-red", OVERTEMP: "b-red", OFFLINE: "b-red", OPEN: "b-red", CANCELLED: "b-gray", EMPTY: "b-gray",
+};
+const VN = {
+  ONLINE: "Hoạt động", OFFLINE: "Mất kết nối", EMERGENCY: "Khẩn cấp", MAINTENANCE: "Đang bảo trì", READY: "Sẵn sàng", CHARGING: "Đang sạc", EMPTY: "Trống",
+  RESERVED: "Đã giữ chỗ", FAULT: "Lỗi BMS", QUARANTINE: "Cách ly", OK: "Tốt", COMPLETED: "Hoàn tất", CANCELLED: "Đã hủy",
+  AWAITING_RETURN: "Chờ trả pin", DISPENSING: "Chờ lấy pin", OPEN: "Mới", ACKNOWLEDGED: "Đã xác nhận", RESOLVED: "Đã xử lý",
+  CRITICAL: "Nghiêm trọng", WARNING: "Cảnh báo", DEGRADED: "Suy giảm", CELL_IMBALANCE: "Lệch cell", OVERTEMP: "Quá nhiệt",
+};
+const badge = (s) => `<span class="badge ${BADGE[s] || "b-gray"}">${esc(VN[s] || s)}</span>`;
+
+function toast(msg, type = "info", ms = 3600) {
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.innerHTML = `<div class="t-ic">${icon(type === "success" ? "check" : type === "error" ? "x" : type === "warn" ? "alert" : "bell", "ic")}</div><div>${esc(msg)}</div>`;
+  $("toastRoot").appendChild(el);
+  setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .3s"; setTimeout(() => el.remove(), 300); }, ms);
+}
+
+function openModal(html, { dismiss = true } = {}) {
+  $("modalRoot").innerHTML = `<div class="overlay" id="ovl"><div class="modal">${html}</div></div>`;
+  if (dismiss) $("ovl").addEventListener("mousedown", (e) => { if (e.target.id === "ovl") closeModal(); });
+}
+function closeModal() { $("modalRoot").innerHTML = ""; }
+function openDrawer(title, body) {
+  $("drawerRoot").innerHTML = `<div class="drawer-overlay" onclick="closeDrawer()"></div>
+    <div class="drawer"><div class="drawer-head"><b style="font-size:17px">${title}</b>
+    <button class="icon-btn" onclick="closeDrawer()">${icon("x")}</button></div><div class="drawer-body">${body}</div></div>`;
+}
+function closeDrawer() { $("drawerRoot").innerHTML = ""; }
+function confirmDialog(title, text, okLabel, onOk, danger = false) {
+  window.__confirmOk = () => { closeModal(); onOk(); };
+  openModal(`<h3>${title}</h3><p class="muted" style="margin:6px 0 20px;font-size:14px;line-height:1.5">${text}</p>
+    <div class="row-between"><button class="btn btn-ghost" style="flex:1" onclick="closeModal()">Hủy</button>
+    <button class="btn ${danger ? "btn-danger" : "btn-primary"}" style="flex:1" onclick="__confirmOk()">${okLabel}</button></div>`);
+}
+
+/* ============================ 2. API & PHIÊN ============================ */
+async function apiFetch(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+  if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && state.token && !path.startsWith("/api/auth/")) { logout(true); }
+    const err = new Error(data.error || `Lỗi HTTP ${res.status}`);
+    err.code = data.code; throw err;
+  }
+  return data;
+}
+const post = (path, body = {}) => apiFetch(path, { method: "POST", body: JSON.stringify(body) });
+
+async function refreshCore({ render = true } = {}) {
+  if (!state.token || state.refreshing) return;
+  state.refreshing = true;
+  try {
+    const prevSwap = state.activeSwap;
+    const [me, st, bat, sw, wal, al, ru, stats, bio, hist, nt] = await Promise.all([
+      apiFetch("/api/auth/me"), apiFetch("/api/stations"), apiFetch("/api/batteries"), apiFetch("/api/swaps"),
+      apiFetch("/api/wallet"), apiFetch("/api/alerts"), apiFetch("/api/rules"), apiFetch("/api/stats/me"),
+      apiFetch("/api/auth/biometric"),
+      apiFetch(`/api/telemetry/history?station_code=${encodeURIComponent(state.selectedStation)}&limit=40`),
+      apiFetch("/api/notices"),
+    ]);
+    state.notices = nt.notices || [];
+    state.user = me.user; state.activeBattery = me.active_battery; state.activeSwap = me.active_swap;
+    state.stations = st.stations || []; state.batteries = bat.batteries || []; state.swaps = sw.swaps || [];
+    state.wallet = wal; state.alerts = al.alerts || []; state.rules = ru.rules || []; state.stats = stats;
+    state.devices = bio.devices || []; state.history = hist.history || [];
+    if (isAdmin()) {
+      const [auditRes, ovRes, incRes, fbRes] = await Promise.all([
+        apiFetch("/api/audit-logs"),
+        apiFetch("/api/admin/overview"),
+        apiFetch("/api/incidents"),
+        apiFetch("/api/feedback"),
+      ]);
+      state.feedback = fbRes.feedback || []; state.feedbackSummary = fbRes.summary || {};
+      state.auditLogs = auditRes.audit_logs || [];
+      state.adminOverview = ovRes;
+      state.incidents = incRes.incidents || [];
+      state.autoDefault = !!incRes.auto_default;
+    } else {
+      state.adminOverview = null;
+    }
+
+    if (prevSwap && prevSwap.state === "DISPENSING" && !state.activeSwap) {
+      const done = state.swaps.find((s) => s.session_code === prevSwap.session_code && s.state === "COMPLETED");
+      if (done) showReceipt(done);
+    }
+  } catch (e) { console.warn("refreshCore", e); }
+  state.refreshing = false;
+  if (render) renderChrome(), renderPage();
+}
+
+function connectSSE() {
+  if (state.sse) state.sse.close();
+  const sse = new EventSource("/api/stream");
+  state.sse = sse;
+  const pill = $("sseStatus");
+  sse.addEventListener("connected", () => { pill.className = "live-pill"; pill.innerHTML = "<i></i>Trực tiếp"; });
+  sse.onerror = () => { pill.className = "live-pill off"; pill.innerHTML = "<i></i>Đang kết nối lại"; };
+  let t = null;
+  let tt = null;
+  const soft = () => { clearTimeout(t); t = setTimeout(() => refreshCore(), 350); };
+  const softTelemetry = () => {
+    clearTimeout(tt);
+    tt = setTimeout(() => {
+      const ae = document.activeElement;
+      const editing = ae && $("page") && $("page").contains(ae) && ["INPUT", "SELECT", "TEXTAREA"].includes(ae.tagName);
+      const livePage = ["home", "stations", "battery", "safety"].includes(state.page);
+      refreshCore({ render: livePage && !editing });
+    }, 350);
+  };
+  sse.addEventListener("telemetry", softTelemetry);
+  sse.addEventListener("swap_update", (ev) => { handleSwapEvent(ev); soft(); });
+  sse.addEventListener("payment", soft);
+  sse.addEventListener("notices", () => refreshNotices());
+  sse.addEventListener("incident", (ev) => {
+    try {
+      const inc = JSON.parse(ev.data).data;
+      if (isAdmin() && inc && inc.status === "RESOLVED") { toast(`Sự cố "${inc.title}" đã được giải quyết xong`, "success"); pushNotif({ type: "success", title: "Sự cố đã giải quyết", body: `${inc.station_code}: ${inc.title}` }); }
+    } catch (_) {}
+    soft();
+  });
+  sse.addEventListener("station_notice", (ev) => {
+    try {
+      const n = JSON.parse(ev.data).data;
+      if (!n || isAdmin()) return;
+      toast(`${n.title} — ${n.message}`, n.level === "danger" ? "error" : "warn", 8000);
+      pushNotif({ type: n.level === "danger" ? "danger" : "warn", title: n.title, body: `${n.station_code}: ${n.message}` });
+    } catch (_) {}
+    soft();
+  });
+  sse.addEventListener("alert", (ev) => {
+    try {
+      const a = JSON.parse(ev.data).data;
+      if (a && a.status === "OPEN" && isAdmin()) {
+        pushNotif({ type: a.severity === "CRITICAL" ? "danger" : "warn", title: a.severity === "CRITICAL" ? "Cảnh báo nghiêm trọng" : "Cảnh báo hệ thống", body: a.message });
+        if (a.severity === "CRITICAL") { toast(a.message, "error", 6000); if (state.alarmSound && a.id !== state.lastCritAlert) beep(); state.lastCritAlert = a.id; }
+      }
+    } catch (_) {}
+    soft();
+  });
+}
+function handleSwapEvent(ev) {
+  try {
+    const s = JSON.parse(ev.data).data;
+    if (!s || !state.user || (s.user_id !== state.user.id && !isAdmin())) return;
+    const msg = { AWAITING_RETURN: `Đã mở Ngăn #${s.return_slot_number} — hãy đặt pin cũ vào`, DISPENSING: `BMS đạt chuẩn — lấy pin đầy ở Ngăn #${s.dispense_slot_number}`, COMPLETED: `Đổi pin xong, đã thanh toán ${fmtVnd(s.fee_vnd)}`, CANCELLED: "Phiên đổi pin đã hủy" }[s.state];
+    if (msg) { toast(msg, s.state === "CANCELLED" ? "info" : "success"); pushNotif({ type: "success", title: `Phiên ${s.session_code}`, body: msg }); }
+  } catch (_) {}
+}
+function beep() {
+  try {
+    const C = window.AudioContext || window.webkitAudioContext; const c = new C(); const o = c.createOscillator(); const g = c.createGain();
+    o.type = "sawtooth"; o.frequency.setValueAtTime(880, c.currentTime); o.frequency.setValueAtTime(620, c.currentTime + 0.2);
+    g.gain.value = 0.07; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.4);
+  } catch (_) {}
+}
+function pushNotif(n) {
+  state.notifications.unshift({ id: Date.now() + Math.random(), ts: new Date().toISOString(), read: false, ...n });
+  state.notifications = state.notifications.slice(0, 40);
+  localStorage.setItem(NOTIF_KEY, JSON.stringify(state.notifications));
+  renderChrome();
+}
+
+/* ============================ 3. XÁC THỰC ============================ */
+const getBio = () => { try { return JSON.parse(localStorage.getItem(BIO_KEY) || "null"); } catch (_) { return null; } };
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const deviceName = () => { const ua = navigator.userAgent; const os = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : /Mac/.test(ua) ? "macOS" : "Thiết bị"; const br = /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : /Firefox\//.test(ua) ? "Firefox" : "Trình duyệt"; return `${br} trên ${os}`; };
+const bioLabel = () => (/Mac|iPhone|iPad/.test(navigator.userAgent) ? "Touch ID / Face ID" : /Windows/.test(navigator.userAgent) ? "Windows Hello / vân tay" : "vân tay");
+
+async function webauthnAvailable() {
+  try { return !!(window.PublicKeyCredential && window.isSecureContext && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())); } catch (_) { return false; }
+}
+
+/** Quét sinh trắc học: dùng WebAuthn nếu thiết bị hỗ trợ, nếu không thì mô phỏng (nhấn giữ để quét). */
+async function scanBiometric({ mode, credentialId, title, subtitle }) {
+  if (await webauthnAvailable()) {
+    try {
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      if (mode === "create") {
+        const cred = await navigator.credentials.create({ publicKey: {
+          challenge, rp: { name: "SmartSwapEV" },
+          user: { id: crypto.getRandomValues(new Uint8Array(16)), name: state.user.username, displayName: state.user.full_name },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+          timeout: 60000,
+        } });
+        return { ok: true, credentialId: b64(cred.rawId), method: "WEBAUTHN" };
+      }
+      await navigator.credentials.get({ publicKey: { challenge, allowCredentials: [{ type: "public-key", id: unb64(credentialId) }], userVerification: "required", timeout: 60000 } });
+      return { ok: true, credentialId, method: "WEBAUTHN" };
+    } catch (e) { return { ok: false, error: e.name === "NotAllowedError" ? "Bạn đã hủy hoặc xác thực thất bại" : e.message }; }
+  }
+  // Mô phỏng: giữ nút ~1,2 giây
+  return new Promise((resolve) => {
+    const C = 2 * Math.PI * 70;
+    openModal(`<div class="modal-center"><h3>${title}</h3><p class="muted" style="font-size:13px">${subtitle}</p>
+      <div class="scan-ring" id="scanRing"><svg class="ring" viewBox="0 0 150 150"><circle cx="75" cy="75" r="70" fill="none" stroke="var(--surface-3)" stroke-width="6"/>
+      <circle id="scanArc" cx="75" cy="75" r="70" fill="none" stroke="var(--primary)" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg>
+      <div class="fp">${icon("finger")}</div></div>
+      <p class="hint-box warn" style="text-align:left">Trình duyệt này chưa có cảm biến vân tay hợp lệ nên đang dùng <b>chế độ mô phỏng</b>. Trên điện thoại/laptop có Touch ID, Windows Hello sẽ tự dùng cảm biến thật (cần HTTPS hoặc localhost).</p>
+      <button class="btn btn-ghost btn-block" id="scanCancel">Hủy</button></div>`, { dismiss: false });
+    const ring = $("scanRing"), arc = $("scanArc"); let raf = null, start = 0, done = false;
+    const tick = () => { const p = Math.min(1, (performance.now() - start) / 1200); arc.setAttribute("stroke-dashoffset", C * (1 - p)); if (p >= 1) finish(); else raf = requestAnimationFrame(tick); };
+    const fallbackId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : (Date.now().toString(36) + Math.random().toString(36).slice(2, 12)));
+    const finish = () => { if (done) return; done = true; ring.classList.add("ok"); setTimeout(() => { closeModal(); resolve({ ok: true, credentialId: credentialId || "SIM-" + fallbackId().slice(0, 20), method: "SIMULATED" }); }, 350); };
+    const down = (e) => { e.preventDefault(); if (done) return; start = performance.now(); ring.classList.add("holding"); raf = requestAnimationFrame(tick); };
+    const up = () => { if (done) return; cancelAnimationFrame(raf); ring.classList.remove("holding"); arc.setAttribute("stroke-dashoffset", C); };
+    ring.addEventListener("pointerdown", down); ring.addEventListener("pointerup", up); ring.addEventListener("pointerleave", up);
+    $("scanCancel").onclick = () => { done = true; cancelAnimationFrame(raf); closeModal(); resolve({ ok: false, error: "Đã hủy quét vân tay" }); };
+  });
+}
+
+async function startSession(res) {
+  state.token = res.token;
+  localStorage.setItem("smartswapev_token", res.token);
+  state.user = res.user;
+  await enterApp();
+}
+
+function renderAuth() {
+  document.body.classList.add("auth-mode");
+  $("shell").classList.add("hidden");
+  $("authScreen").classList.remove("hidden");
+  const bio = getBio();
+  const last = localStorage.getItem(LAST_ID_KEY) || "";
+  const tab = state.authTab;
+  const tabs = [["password", "lock", "Mật khẩu"], ["otp", "phone", "Mã OTP"], ["register", "user", "Đăng ký"]];
+
+  let form = "";
+  if (tab === "password") {
+    form = `<form onsubmit="doPasswordLogin(event)">
+      <label class="field"><span>Số điện thoại hoặc Gmail</span><div class="input-wrap">${icon("mail")}<input id="lgId" autocomplete="username" placeholder="0912345678 hoặc ten@gmail.com" value="${esc(last)}" required></div></label>
+      <label class="field"><span>Mật khẩu</span><div class="input-wrap">${icon("lock")}<input id="lgPw" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" required>
+        <button type="button" class="suffix" onclick="togglePw('lgPw')">${icon("eye")}</button></div></label>
+      <div class="row-between" style="margin:-4px 0 16px"><span class="small muted">Quên mật khẩu? Dùng tab <b>Mã OTP</b> để vào.</span></div>
+      <button class="btn btn-primary btn-lg btn-block" id="lgBtn">Đăng nhập</button></form>`;
+  } else if (tab === "otp") {
+    form = state.otpPhone ? `<form onsubmit="doOtpVerify(event)">
+      <div class="hint-box" id="otpHint">Mã gồm 6 số đã gửi tới <b>${esc(state.otpMasked || state.otpPhone)}</b>.<br>
+      <b>Chế độ demo:</b> cổng SMS được mô phỏng — mã hiển thị ngay tại đây: <b id="otpDemo" style="font-size:18px;letter-spacing:3px">${esc(state.otpDemo || "")}</b></div>
+      <label class="field"><span>Nhập mã OTP</span><div class="input-wrap"><input id="otpCode" class="otp-input" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code" required></div></label>
+      <button class="btn btn-primary btn-lg btn-block">Xác nhận & đăng nhập</button>
+      <div class="row-between" style="margin-top:12px"><button type="button" class="link-btn" onclick="otpBack()">← Đổi số</button>
+      <button type="button" class="link-btn" id="otpResend" onclick="doOtpRequest()" disabled>Gửi lại</button></div></form>`
+    : `<form onsubmit="doOtpRequest(event)">
+      <label class="field"><span>Số điện thoại đã đăng ký</span><div class="input-wrap">${icon("phone")}<input id="otpPhone" inputmode="tel" placeholder="0912 345 678" value="${esc(/^[0-9+ ]+$/.test(last) ? last : "")}" required></div></label>
+      <button class="btn btn-primary btn-lg btn-block">Gửi mã OTP</button></form>`;
+  } else {
+    form = `<form onsubmit="doRegister(event)">
+      <label class="field"><span>Họ và tên</span><div class="input-wrap">${icon("user")}<input id="rgName" placeholder="Nguyễn Văn A" required></div></label>
+      <div class="grid-2" style="gap:12px">
+        <label class="field"><span>Số điện thoại</span><div class="input-wrap">${icon("phone")}<input id="rgPhone" inputmode="tel" placeholder="09xx xxx xxx" required></div></label>
+        <label class="field"><span>Biển số xe</span><div class="input-wrap"><input id="rgPlate" placeholder="29MD1-123.45"></div></label>
+      </div>
+      <label class="field"><span>Gmail / Email</span><div class="input-wrap">${icon("mail")}<input id="rgEmail" type="email" placeholder="ten@gmail.com" required></div></label>
+      <label class="field"><span>Mật khẩu (tối thiểu 6 ký tự)</span><div class="input-wrap">${icon("lock")}<input id="rgPw" type="password" autocomplete="new-password" required>
+        <button type="button" class="suffix" onclick="togglePw('rgPw')">${icon("eye")}</button></div></label>
+      <div class="check-row">${icon("gift")}<span>Tặng ngay <b>50.000 đ</b> vào ví và 1 pin LFP 60V gắn sẵn cho thành viên mới.</span></div>
+      <button class="btn btn-primary btn-lg btn-block">Tạo tài khoản</button></form>`;
+  }
+
+  const bioBlock = bio && tab !== "register" ? `<div class="bio-quick"><b>Chào mừng trở lại${bio.name ? ", " + esc(bio.name.split(" ").pop()) : ""}!</b>
+      <div class="small muted">Đăng nhập nhanh bằng ${bioLabel()}</div>
+      <button class="bio-btn" onclick="doBiometricLogin()" title="Đăng nhập bằng vân tay">${icon("finger")}</button>
+      <div class="small muted">Chạm để quét · hoặc dùng mật khẩu bên dưới</div></div>` : "";
+
+  $("authScreen").innerHTML = `
+    <div class="auth-hero"><span class="orb o1"></span><span class="orb o2"></span>
+      <div class="hero-float"><div class="hf-top"><span>Pin LFP 60V</span><span>⚡ Đang sạc</span></div><div class="hf-big">86%</div><div class="hf-bar"><i></i></div></div>
+      <div class="brand"><div class="brand-logo">⚡</div><div><div class="brand-name">SmartSwapEV</div><div class="brand-sub" style="color:#9fb4cc">Mạng lưới tủ đổi pin xe máy điện</div></div></div>
+      <div style="position:relative;z-index:1">
+        <div class="hero-title">Đổi pin trong <em>60 giây</em>,<br>không chờ sạc.</div>
+        <p class="hero-sub">Quét QR hoặc quẹt thẻ RFID, hệ thống BMS tự kiểm tra sức khỏe pin, mở đúng ngăn và thanh toán ví tự động.</p>
+        <div class="hero-features">
+          <div class="hero-feature"><div class="hf-ic">${icon("qr")}</div><div><b>QR động / RFID</b>Mã đổi mỗi lần, hết hạn sau 5 phút</div></div>
+          <div class="hero-feature"><div class="hf-ic">${icon("cpu")}</div><div><b>BMS thông minh</b>Kiểm tra SoH, lệch cell, nhiệt độ</div></div>
+          <div class="hero-feature"><div class="hf-ic">${icon("shield")}</div><div><b>Chống cháy nổ</b>Cô lập ngăn lỗi, dập cháy tự động</div></div>
+          <div class="hero-feature"><div class="hf-ic">${icon("wallet")}</div><div><b>Ví điện tử IoT</b>Trừ tiền theo kWh thực tế</div></div>
+        </div>
+      </div>
+      <div class="hero-stats"><div><b>2</b><span>Trạm đang chạy</span></div><div><b>12</b><span>Ngăn pin</span></div><div><b>24/7</b><span>Giám sát realtime</span></div></div>
+    </div>
+    <div class="auth-panel"><div class="auth-card">
+      <div class="row-between" style="margin-bottom:18px"><div class="brand" style="padding:0"><div class="brand-logo" style="width:36px;height:36px;font-size:17px">⚡</div><div class="brand-name">SmartSwapEV</div></div>
+        <button class="icon-btn" onclick="toggleTheme()">${icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon")}</button></div>
+      <h2>${tab === "register" ? "Tạo tài khoản" : "Đăng nhập"}</h2>
+      <p class="lead">${tab === "register" ? "Chỉ mất 30 giây để bắt đầu đổi pin." : "Bằng số điện thoại hoặc Gmail của bạn."}</p>
+      ${bioBlock}
+      <button type="button" class="btn btn-primary btn-block btn-lg" onclick="guestLogin()" style="margin-bottom:6px">🚀 Dùng thử ngay — không cần đăng ký</button>
+      <div class="small muted" style="text-align:center;margin-bottom:16px">Tự tạo tài khoản khách riêng cho bạn (tặng 50.000đ + 1 pin) và vào luôn. Dữ liệu tài khoản và góp ý của bạn được lưu để nhóm phát triển đánh giá đồ án.</div>
+      <div class="seg">${tabs.map(([k, ic, l]) => `<button class="${tab === k ? "active" : ""}" onclick="setAuthTab('${k}')">${icon(ic)}${l}</button>`).join("")}</div>
+      ${form}
+      <p id="authError" class="small" style="color:var(--danger);min-height:18px;margin:10px 0 0"></p>
+      <div class="divider">Tài khoản demo — chạm để điền nhanh</div>
+      <div class="demo-chips">
+        <span class="chip" onclick="fillDemo('0912345678','rider123')">${icon("user")}Khoa · 0912345678</span>
+        <span class="chip" onclick="fillDemo('ha.tran@gmail.com','rider123')">${icon("mail")}Hà · ha.tran@gmail.com</span>
+        <span class="chip" onclick="fillDemo('admin@gmail.com','admin')">${icon("shield")}Admin (quản trị)</span>
+      </div>
+    </div></div>`;
+  if (state.otpPhone) startOtpCountdown();
+}
+function togglePw(id) { const e = $(id); e.type = e.type === "password" ? "text" : "password"; }
+function setAuthTab(t) { state.authTab = t; state.otpPhone = ""; renderAuth(); }
+function authError(m) { const e = $("authError"); if (e) e.textContent = m || ""; }
+function fillDemo(id, pw) {
+  state.authTab = "password"; renderAuth();
+  $("lgId").value = id; $("lgPw").value = pw; $("lgPw").focus();
+}
+async function guestLogin() {
+  authError("");
+  try {
+    const res = await post("/api/auth/guest");
+    localStorage.setItem(LAST_ID_KEY, res.user.phone);
+    await startSession(res);
+    toast(`Chào mừng ${res.user.full_name}! Đã tạo tài khoản dùng thử riêng cho bạn`, "success", 5000);
+  } catch (e) { authError(e.message); }
+}
+async function doPasswordLogin(ev) {
+  ev.preventDefault(); authError(""); const btn = $("lgBtn"); btn.disabled = true; btn.textContent = "Đang đăng nhập…";
+  try {
+    const id = $("lgId").value.trim();
+    const res = await post("/api/auth/login", { identifier: id, password: $("lgPw").value });
+    localStorage.setItem(LAST_ID_KEY, id);
+    await startSession(res);
+    toast(`Xin chào ${res.user.full_name}!`, "success");
+    maybeOfferBiometric();
+  } catch (e) { authError(e.message); btn.disabled = false; btn.textContent = "Đăng nhập"; }
+}
+async function doOtpRequest(ev) {
+  if (ev) ev.preventDefault(); authError("");
+  const phone = state.otpPhone || $("otpPhone").value.trim();
+  try {
+    const r = await post("/api/auth/otp/request", { phone });
+    state.otpPhone = phone; state.otpMasked = r.masked_phone; state.otpDemo = r.demo_otp; state.otpResend = r.resend_after_seconds;
+    renderAuth(); toast("Đã gửi mã OTP (demo hiển thị trên màn hình)", "info");
+  } catch (e) { authError(e.message); }
+}
+function startOtpCountdown() {
+  clearInterval(state.otpTimer); let left = state.otpResend || 30;
+  const b = $("otpResend"); if (!b) return;
+  state.otpTimer = setInterval(() => { left--; const x = $("otpResend"); if (!x) return clearInterval(state.otpTimer); if (left <= 0) { x.disabled = false; x.textContent = "Gửi lại mã"; clearInterval(state.otpTimer); } else x.textContent = `Gửi lại sau ${left}s`; }, 1000);
+  b.textContent = `Gửi lại sau ${left}s`;
+}
+function otpBack() { state.otpPhone = ""; renderAuth(); }
+async function doOtpVerify(ev) {
+  ev.preventDefault(); authError("");
+  try {
+    const res = await post("/api/auth/otp/verify", { phone: state.otpPhone, otp: $("otpCode").value.trim() });
+    localStorage.setItem(LAST_ID_KEY, state.otpPhone); state.otpPhone = "";
+    await startSession(res); toast(`Xin chào ${res.user.full_name}!`, "success"); maybeOfferBiometric();
+  } catch (e) { authError(e.message); }
+}
+async function doRegister(ev) {
+  ev.preventDefault(); authError("");
+  try {
+    const res = await post("/api/auth/register", { full_name: $("rgName").value, phone: $("rgPhone").value, email: $("rgEmail").value, password: $("rgPw").value, vehicle_plate: $("rgPlate").value });
+    localStorage.setItem(LAST_ID_KEY, res.user.phone);
+    await startSession(res);
+    openModal(`<div class="modal-center"><div class="success-ic">${icon("gift")}</div><h3>Chào mừng ${esc(res.user.full_name)}!</h3>
+      <p class="muted" style="font-size:14px;line-height:1.6">Tài khoản đã được tạo. Bạn nhận <b style="color:var(--primary)">${fmtVnd(res.welcome_bonus_vnd)}</b> vào ví và 1 pin LFP 60V đã gắn trên xe.</p>
+      <button class="btn btn-primary btn-lg btn-block" onclick="closeModal();maybeOfferBiometric()">Bắt đầu</button></div>`);
+  } catch (e) { authError(e.message); }
+}
+async function doBiometricLogin() {
+  const bio = getBio(); authError("");
+  if (!bio) return;
+  const r = await scanBiometric({ mode: "get", credentialId: bio.credential_id, title: "Xác thực để đăng nhập", subtitle: `Dùng ${bioLabel()}` });
+  if (!r.ok) return authError(r.error);
+  try { await startSession(await post("/api/auth/biometric/login", { credential_id: bio.credential_id, device_secret: bio.device_secret })); toast("Đăng nhập bằng vân tay thành công", "success"); }
+  catch (e) { authError(e.message); if (e.code === "BIOMETRIC_REVOKED") { localStorage.removeItem(BIO_KEY); renderAuth(); authError(e.message); } }
+}
+/** Gợi ý bật vân tay sau khi đăng nhập (mặc định TẮT, người dùng tự chọn). */
+function maybeOfferBiometric() {
+  if (getBio() || localStorage.getItem("ssev_bio_dismiss") === state.user?.username) return;
+  openModal(`<div class="modal-center"><div class="success-ic" style="background:var(--accent)">${icon("finger")}</div><h3>Bật đăng nhập bằng vân tay?</h3>
+    <p class="muted" style="font-size:14px;line-height:1.6">Lần sau chỉ cần chạm ${bioLabel()} để vào ứng dụng, không cần nhập mật khẩu. Bạn có thể bật/tắt bất cứ lúc nào trong <b>Tài khoản → Bảo mật</b>.</p>
+    <button class="btn btn-primary btn-block" onclick="closeModal();toggleBiometric(true)">Bật ngay</button>
+    <button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="localStorage.setItem('ssev_bio_dismiss','${esc(state.user.username)}');closeModal()">Để sau</button></div>`);
+}
+async function toggleBiometric(on) {
+  const sw = $("bioSwitch");
+  if (on) {
+    const r = await scanBiometric({ mode: "create", title: "Xác thực để bật vân tay", subtitle: `Quét ${bioLabel()} để liên kết thiết bị này` });
+    if (!r.ok) { if (sw) sw.checked = false; return toast(r.error, "error"); }
+    try {
+      const res = await post("/api/auth/biometric/enroll", { credential_id: r.credentialId, device_name: deviceName(), method: r.method });
+      localStorage.setItem(BIO_KEY, JSON.stringify({ credential_id: r.credentialId, device_secret: res.device_secret, method: r.method, name: state.user.full_name }));
+      toast("Đã bật đăng nhập bằng vân tay", "success");
+    } catch (e) { toast(e.message, "error"); }
+  } else {
+    const bio = getBio();
+    try { await post("/api/auth/biometric/disable", { credential_id: bio ? bio.credential_id : null }); } catch (_) {}
+    localStorage.removeItem(BIO_KEY); toast("Đã tắt đăng nhập bằng vân tay", "info");
+  }
+  await refreshCore();
+}
+async function removeDevice(cid) {
+  await post("/api/auth/biometric/disable", { credential_id: cid });
+  const bio = getBio(); if (bio && bio.credential_id === cid) localStorage.removeItem(BIO_KEY);
+  toast("Đã thu hồi thiết bị", "info"); await refreshCore();
+}
+function logout(silent) {
+  state.token = ""; state.user = null; localStorage.removeItem("smartswapev_token");
+  if (state.sse) { state.sse.close(); state.sse = null; }
+  clearInterval(state.qrTimer); state.qr = null; closeModal(); closeDrawer();
+  state.page = "home"; history.replaceState(null, "", location.pathname);
+  renderAuth(); if (!silent) toast("Đã đăng xuất", "info");
+}
+
+/* ============================ 4. KHUNG ỨNG DỤNG ============================ */
+const RIDER_NAV = [
+  { id: "home", icon: "home", label: "Trang chủ", bottom: true },
+  { id: "stations", icon: "pin", label: "Trạm đổi pin", bottom: true },
+  { id: "swap", icon: "swap", label: "Đổi pin", bottom: true, fab: true },
+  { id: "wallet", icon: "wallet", label: "Ví", bottom: true },
+  { id: "battery", icon: "battery", label: "Pin của tôi" },
+  { id: "feedback", icon: "star", label: "Góp ý & đánh giá" },
+  { id: "profile", icon: "user", label: "Tài khoản", bottom: true },
+];
+const ADMIN_NAV = [
+  { id: "home", icon: "chart", label: "Tổng quan NOC", bottom: true },
+  { id: "stations", icon: "pin", label: "Mạng lưới trạm", bottom: true },
+  { id: "battery", icon: "battery", label: "Đội pin & BMS", bottom: true },
+  { id: "safety", icon: "shield", label: "Giám sát & Sửa chữa", bottom: true },
+  { id: "customers", icon: "user", label: "Khách hàng & Doanh thu" },
+  { id: "profile", icon: "lock", label: "Tài khoản", bottom: true },
+];
+function getNav() { return isAdmin() ? ADMIN_NAV : RIDER_NAV; }
+function canAccess(page) {
+  if (!isAdmin() && (page === "safety" || page === "customers")) return false;
+  return !!PAGES[page];
+}
+function getPageTitle(page) {
+  if (isAdmin()) {
+    return { home: "Trung tâm Vận hành (NOC)", stations: "Mạng lưới trạm", swap: "Phiên đổi pin", wallet: "Ví hệ thống", battery: "Đội pin & BMS", safety: "Giám sát & Sửa chữa", customers: "Khách hàng & Doanh thu", profile: "Tài khoản quản trị" }[page] || "";
+  }
+  return { home: "Trang chủ", stations: "Trạm đổi pin", swap: "Đổi pin", wallet: "Ví & Thanh toán", battery: "Pin của tôi", profile: "Tài khoản", feedback: "Góp ý & đánh giá" }[page] || "";
+}
+
+function applyLayout() {
+  const mobile = document.body.classList.contains("mobile-preview") || window.innerWidth < 860;
+  $("app").classList.toggle("is-mobile", mobile);
+  $("app").classList.toggle("role-admin", isAdmin());
+}
+function togglePreview() {
+  document.body.classList.toggle("mobile-preview");
+  localStorage.setItem("ssev_preview", document.body.classList.contains("mobile-preview") ? "1" : "0");
+  applyLayout(); renderChrome(); renderPage();
+}
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next; localStorage.setItem("ssev_theme", next);
+  if (state.user) { renderChrome(); renderPage(); } else renderAuth();
+}
+function go(page) {
+  const target = canAccess(page) ? page : "home";
+  state.page = target; location.hash = target; closeDrawer(); renderChrome(); renderPage();
+  window.scrollTo({ top: 0 }); $("app").scrollTop = 0;
+}
+
+function renderChrome() {
+  if (!state.user) return;
+  document.body.classList.remove("auth-mode");
+  $("authScreen").classList.add("hidden"); $("shell").classList.remove("hidden");
+  $("app").classList.toggle("role-admin", isAdmin());
+  const bsub = document.querySelector(".brand-sub");
+  if (bsub) bsub.innerHTML = isAdmin() ? '<span class="noc-tag">⬢ NOC Admin</span>' : "Battery Swap Network";
+  if (!canAccess(state.page)) state.page = "home";
+  const nav = getNav();
+  const open = state.alerts.filter((a) => a.status === "OPEN").length;
+  const unread = state.notifications.filter((n) => !n.read).length;
+  $("sideNav").innerHTML = nav.map((n) => `<button class="${state.page === n.id ? "active" : ""}" onclick="go('${n.id}')">${icon(n.icon)}${n.label}${n.id === "safety" && open ? `<span class="nav-count">${open}</span>` : ""}</button>`).join("");
+  $("bottomNav").innerHTML = nav.filter((n) => n.bottom).map((n) => n.fab
+    ? `<button onclick="go('${n.id}')"><div class="fab">${icon("qr")}</div>${n.label}</button>`
+    : `<button class="${state.page === n.id ? "active" : ""}" onclick="go('${n.id}')">${icon(n.icon)}${n.label}</button>`).join("");
+  $("sideUser").innerHTML = `<div class="avatar">${esc(initials(state.user.full_name))}</div><div class="meta"><b>${esc(state.user.full_name)}</b><span>${isAdmin() ? "NOC Admin · Toàn quyền" : esc(state.user.phone || "Khách hàng")}</span></div>`;
+  $("appbarAvatar").textContent = initials(state.user.full_name);
+  $("pageTitle").textContent = getPageTitle(state.page);
+  $("btnTheme").innerHTML = icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon");
+  $("btnPreview").innerHTML = icon("phone");
+  $("btnBell").innerHTML = icon("bell") + `<span id="bellBadge" class="dot-badge ${unread ? "" : "hidden"}">${unread}</span>`;
+  renderNoticeBar();
+}
+async function refreshNotices() {
+  try { state.notices = (await apiFetch("/api/notices")).notices || []; } catch (_) {}
+  renderNoticeBar();
+}
+function renderNoticeBar() {
+  const el = $("noticeBar"); if (!el) return;
+  el.innerHTML = (state.notices || []).map((n) => `<div class="notice ${esc(n.level)}"><div class="nt-ic">${icon(n.level === "danger" ? "siren" : n.level === "warn" ? "alert" : "bell")}</div>
+    <div class="nt-main"><b>${esc(n.title)}</b><span>${esc(n.message)}</span><small>${esc(n.station_code || "Toàn hệ thống")} · ${timeAgo(n.created_at)}</small></div>
+    ${isAdmin() ? `<button class="btn btn-sm btn-ghost" onclick="endNotice(${n.id})">Kết thúc</button>` : ""}</div>`).join("");
+}
+function noticeComposer() {
+  const stations = state.stations.map((s) => `<option value="${s.station_code}">${esc(s.station_code)}</option>`).join("");
+  return `<div class="card"><div class="card-head"><div><h3>Gửi thông báo tới khách hàng</h3><div class="sub">Hiển thị ngay trên app của mọi khách đang online (và giữ lại cho đến khi bạn kết thúc)</div></div></div>
+    <div class="notice-form"><input class="input" id="ntTitle" placeholder="Tiêu đề (VD: Bảo trì trạm Bách Khoa)"><input class="input" id="ntMsg" placeholder="Nội dung gửi khách hàng…">
+      <select class="select" id="ntLevel"><option value="info">ℹ️ Thông tin</option><option value="warn">⚠️ Cảnh báo</option><option value="danger">🚨 Khẩn cấp</option></select>
+      <select class="select" id="ntStation"><option value="">Tất cả trạm</option>${stations}</select>
+      <button class="btn btn-primary" onclick="sendNotice()">${icon("bell")} Gửi thông báo</button></div></div>`;
+}
+async function sendNotice() {
+  try {
+    await post("/api/notices", { title: $("ntTitle").value, message: $("ntMsg").value, level: $("ntLevel").value, station_code: $("ntStation").value });
+    toast("Đã gửi thông báo tới khách hàng", "success"); $("ntTitle").value = ""; $("ntMsg").value = ""; await refreshNotices();
+  } catch (e) { toast(e.message, "error"); }
+}
+async function endNotice(id) { try { await post(`/api/notices/${id}/end`); await refreshNotices(); toast("Đã kết thúc thông báo", "info"); } catch (e) { toast(e.message, "error"); } }
+function openNotifications() {
+  const items = state.notifications;
+  const tone = { success: ["b-green", "check"], warn: ["b-warn", "alert"], danger: ["b-red", "alert"], info: ["b-blue", "bell"] };
+  openDrawer("Thông báo", `<div class="row-between" style="padding:6px 4px 10px"><span class="small muted">${items.length} thông báo</span><button class="link-btn" onclick="clearNotifs()">Xóa tất cả</button></div>` +
+    (items.length ? items.map((n) => { const [c, ic] = tone[n.type] || tone.info;
+      return `<div class="notif ${n.read ? "" : "unread"}"><div class="li-ic ${c}">${icon(ic)}</div><div><b>${esc(n.title)}</b><p>${esc(n.body)}</p><span>${timeAgo(n.ts)}</span></div></div>`; }).join("")
+      : `<div class="empty">${icon("bell", "ic")}<br>Chưa có thông báo nào</div>`));
+  state.notifications.forEach((n) => (n.read = true));
+  localStorage.setItem(NOTIF_KEY, JSON.stringify(state.notifications)); renderChrome();
+}
+function clearNotifs() { state.notifications = []; localStorage.setItem(NOTIF_KEY, "[]"); closeDrawer(); renderChrome(); }
+
+function renderPage() {
+  if (!state.user) return;
+  const fn = PAGES[state.page] || PAGES.home;
+  $("page").innerHTML = fn();
+  const after = AFTER[state.page]; if (after) after();
+  animateCounts();
+}
+
+/* ---------- helpers dùng chung cho các trang ---------- */
+function haversine(a, b) {
+  const R = 6371, rad = (x) => (x * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const distKm = (s) => haversine(state.pos, { lat: s.lat, lng: s.lng });
+const readyCount = (s) => s.slots.filter((x) => x.status === "READY").length;
+const emptyCount = (s) => s.slots.filter((x) => x.status === "EMPTY").length;
+function sortedStations() { return [...state.stations].sort((a, b) => distKm(a) - distKm(b)); }
+function isFav(code) { return state.favorites.includes(code); }
+function toggleFav(code) {
+  state.favorites = isFav(code) ? state.favorites.filter((c) => c !== code) : [...state.favorites, code];
+  localStorage.setItem(FAV_KEY, JSON.stringify(state.favorites)); renderPage();
+}
+function locate() {
+  if (!navigator.geolocation) return toast("Thiết bị không hỗ trợ định vị", "warn");
+  navigator.geolocation.getCurrentPosition((p) => { state.pos = { lat: p.coords.latitude, lng: p.coords.longitude, real: true }; toast("Đã cập nhật vị trí của bạn", "success"); renderPage(); },
+    () => toast("Không lấy được vị trí, đang dùng vị trí mặc định (Hà Nội)", "warn"), { timeout: 6000 });
+}
+function openMaps(code) { const s = stationOf(code); if (s) window.open(`https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}`, "_blank"); }
+function gauge(pct, color = "var(--primary)") {
+  const C = 2 * Math.PI * 62, p = Math.max(0, Math.min(100, pct));
+  return `<div class="gauge"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="62" fill="none" stroke="var(--surface-3)" stroke-width="14"/>
+    <circle cx="75" cy="75" r="62" fill="none" stroke="${color}" stroke-width="14" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p / 100)}" style="transition:stroke-dashoffset .8s ease"/></svg>
+    <div class="g-center"><div><div class="g-val">${p.toFixed(0)}<small style="font-size:16px">%</small></div><div class="g-lbl">Dung lượng</div></div></div></div>`;
+}
+const batColor = (p) => (p < 20 ? "var(--danger)" : p < 45 ? "var(--warn)" : "var(--primary)");
+function estimateFee(station) {
+  const rule = station && station.safety_rule; if (!rule || !state.activeBattery) return null;
+  const best = station.slots.filter((s) => s.status === "READY" && s.bms_status === "OK").sort((a, b) => b.soc - a.soc)[0];
+  if (!best) return null;
+  const wh = Math.max(0, ((best.soc - state.activeBattery.soc) / 100) * 1800);
+  return { fee: Math.round((rule.swap_base_fee_vnd + (wh / 1000) * rule.price_per_kwh_vnd) / 100) * 100, kwh: wh / 1000, soc: best.soc };
+}
+function slotCard(slot) {
+  const soc = slot.soc || 0;
+  const body = slot.battery_uid
+    ? `<div class="cell-bat ${slot.status === "CHARGING" ? "charging" : ""}"><i class="${soc < 25 ? "low" : ""}" style="width:${Math.min(100, soc)}%"></i><span>${soc.toFixed(0)}%</span></div>
+       <div class="slot-meta"><b>${esc(slot.battery_uid)}</b><br>SoH ${slot.soh.toFixed(0)}% · ${slot.voltage_v.toFixed(1)}V<br>${slot.slot_temp_c.toFixed(1)}°C · ΔV ${slot.cell_delta_mv.toFixed(0)}mV</div>
+       <div class="slot-hw"><span class="badge b-gray">${slot.lock_engaged ? "Khóa đóng" : "Khóa mở"}</span>${slot.charger_on ? '<span class="badge b-blue">Đang sạc</span>' : ""}</div>`
+    : `<div class="slot-empty">Ngăn trống</div>`;
+  return `<div class="slot ${slot.status}"><div class="slot-head"><b>Ngăn #${slot.slot_number}</b>${badge(slot.status)}</div>${body}</div>`;
+}
+function drawChart() {
+  const cv = $("telemetryChart"); if (!cv) return;
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = 240;
+  cv.width = w * dpr; cv.height = h * dpr; const c = cv.getContext("2d"); c.scale(dpr, dpr);
+  const cs = getComputedStyle(document.documentElement), border = cs.getPropertyValue("--border"), muted = cs.getPropertyValue("--muted");
+  c.clearRect(0, 0, w, h); c.strokeStyle = border; c.lineWidth = 1; c.fillStyle = muted; c.font = "11px sans-serif";
+  for (let i = 0; i <= 4; i++) { const y = 20 + ((h - 50) / 4) * i; c.beginPath(); c.moveTo(34, y); c.lineTo(w - 10, y); c.stroke(); c.fillText(String(Math.round(90 - (i * 90) / 4)), 4, y + 4); }
+  const hist = state.history; if (!hist.length) { c.fillText("Đang thu thập dữ liệu cảm biến…", 50, h / 2); return; }
+  const line = (vals, max, color, fill) => {
+    const pts = vals.map((v, i) => [34 + (hist.length === 1 ? (w - 44) / 2 : (i / (hist.length - 1)) * (w - 44)), 20 + (h - 50) * (1 - Math.min(1, Math.max(0, v / max)))]);
+    if (fill) { const g = c.createLinearGradient(0, 20, 0, h - 30); g.addColorStop(0, color + "55"); g.addColorStop(1, color + "00"); c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.lineTo(pts[pts.length - 1][0], h - 30); c.lineTo(pts[0][0], h - 30); c.closePath(); c.fillStyle = g; c.fill(); }
+    c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.strokeStyle = color; c.lineWidth = 2.4; c.lineJoin = "round"; c.stroke();
+  };
+  line(hist.map((x) => +x.cabinet_temp_c || 28), 90, "#f59e0b", true);
+  line(hist.map((x) => ((+x.smoke_ppm || 15) / 600) * 90), 90, "#0ea5e9", false);
+  const last = hist[hist.length - 1]; c.fillStyle = "#f59e0b"; c.fillText(`● Nhiệt tủ ${(+last.cabinet_temp_c).toFixed(1)}°C`, 40, h - 8); c.fillStyle = "#0ea5e9"; c.fillText(`● Khói ${(+last.smoke_ppm).toFixed(0)} ppm`, 170, h - 8);
+}
+
+/* ============================ 5. CÁC TRANG ============================ */
+const PAGES = {};
+const AFTER = {};
+
+/* ---------------------------- TRANG CHỦ ---------------------------- */
+PAGES.home = () => (isAdmin() ? adminHomePage() : riderHomePage());
+
+function riderHomePage() {
+  const u = state.user, b = state.activeBattery, st = state.stats || {}, sw = state.activeSwap;
+  const hour = new Date().getHours(), greet = hour < 11 ? "Chào buổi sáng" : hour < 18 ? "Chào buổi chiều" : "Chào buổi tối";
+  const nearest = sortedStations()[0];
+  const lowBat = b && b.soc < 25;
+  const range = b ? Math.round((b.soc / 100) * 1.8 * 33 * (b.soh / 100)) : 0;
+  const tierNext = st.next_tier_points ? Math.min(100, Math.round(((st.points || 0) / st.next_tier_points) * 100)) : 100;
+
+  const banners = [];
+  if (sw) banners.push(`<div class="banner" onclick="go('swap')"><div class="bn-ic">${icon("swap")}</div><div><b>Phiên đổi pin đang diễn ra</b><span>${esc(sw.station_code)} · ${esc(VN[sw.state] || sw.state)} — chạm để tiếp tục</span></div></div>`);
+  if (lowBat && !sw) banners.push(`<div class="banner" onclick="go('swap')"><div class="bn-ic">${icon("battery")}</div><div><b>Pin sắp hết (${b.soc.toFixed(0)}%)</b><span>${nearest ? `Trạm gần nhất: ${esc(nearest.name)} · ${distKm(nearest).toFixed(1)} km` : "Hãy tìm trạm đổi pin"}</span></div></div>`);
+
+  const recent = state.swaps.slice(0, 4);
+  return `<div class="stack">
+    <div class="hero-card"><div class="hero-row"><div><p>${greet},</p><h2>${esc(u.full_name)} 👋</h2>
+      <p>Sẵn sàng cho chuyến đi xanh hôm nay?</p></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="hero-chip">${icon("star")} Hạng ${esc(st.tier || "Đồng")}</span><span class="hero-chip">${st.points || 0} điểm</span></div></div>
+      <div class="tier-bar" style="background:rgba(255,255,255,.25)"><i style="width:${tierNext}%;background:#fff"></i></div>
+      <p style="margin-top:6px;font-size:12px">${st.next_tier_points ? `Còn ${st.next_tier_points - (st.points || 0)} điểm để lên hạng tiếp theo` : "Bạn đang ở hạng cao nhất 🎉"}</p></div>
+    ${banners.join("")}
+    <div class="grid-2">
+      <div class="card"><div class="card-head"><h3>Pin trên xe</h3>${b ? badge(b.bms_status) : ""}</div>
+        ${b ? `<div class="battery-card">${gauge(b.soc, batColor(b.soc))}<div class="metric-list">
+          <div class="metric"><span>Quãng đường còn</span><b>~${range} km</b></div><div class="metric"><span>Sức khỏe (SoH)</span><b>${b.soh.toFixed(0)}%</b></div>
+          <div class="metric"><span>Điện áp</span><b>${b.voltage_v.toFixed(1)} V</b></div><div class="metric"><span>Mã pin</span><b style="font-size:13px">${esc(b.battery_uid)}</b></div></div></div>
+          <button class="btn btn-primary btn-block mt" onclick="go('swap')">${icon("swap")} Đổi pin ngay</button>`
+        : `<div class="empty">${icon("battery", "ic")}<br>Chưa có pin gắn trên xe.</div>`}</div>
+      <div class="wallet-card"><div><div class="w-label">Số dư ví SmartSwap</div><div class="w-balance">${cnt("wal", state.wallet.wallet_balance_vnd || 0, { vnd: true })}</div><div class="chip-ic"></div></div>
+        <div class="w-row"><span class="small" style="opacity:.85">${esc(u.vehicle_plate || "Chưa có biển số")}</span><button class="btn btn-sm" onclick="go('wallet')">${icon("plus")} Nạp tiền</button></div></div>
+    </div>
+    <div class="quick-actions">
+      <div class="qa" onclick="go('swap')"><div class="qa-ic b-green">${icon("qr")}</div>Quét QR</div>
+      <div class="qa" onclick="go('stations')"><div class="qa-ic b-blue">${icon("pin")}</div>Tìm trạm</div>
+      <div class="qa" onclick="go('battery')"><div class="qa-ic b-violet">${icon("battery")}</div>Pin của tôi</div>
+      <div class="qa" onclick="go('wallet')"><div class="qa-ic b-warn">${icon("wallet")}</div>Nạp ví</div>
+    </div>
+    <div><div class="card-head"><h3>Tác động xanh của bạn</h3><span class="sub">Tính từ ${st.total_swaps || 0} lượt đổi</span></div>
+      <div class="green-stats">
+        <div class="gstat"><div class="gs-ic b-green">${icon("bolt")}</div><b>${cnt("gkwh", st.total_kwh || 0, { dec: 1 })}</b><span>kWh đã nạp</span></div>
+        <div class="gstat"><div class="gs-ic b-blue">${icon("route")}</div><b>${cnt("gkm", st.green_km || 0)}</b><span>km đi xanh</span></div>
+        <div class="gstat"><div class="gs-ic b-green">${icon("leaf")}</div><b>${cnt("gco2", st.co2_saved_kg || 0, { dec: 1 })}</b><span>kg CO₂ giảm thải</span></div>
+        <div class="gstat"><div class="gs-ic b-warn">${icon("wallet")}</div><b>${fmtVnd(st.total_spent_vnd || 0).replace(" đ", "")}</b><span>đồng đã chi</span></div>
+      </div></div>
+    <div class="grid-2">
+      <div class="card"><div class="card-head"><h3>Trạm gần bạn</h3><button class="link-btn" onclick="go('stations')">Xem tất cả</button></div>
+        ${sortedStations().slice(0, 2).map(stationItem).join('<div style="height:10px"></div>') || '<div class="empty">Chưa có trạm</div>'}</div>
+      <div class="card"><div class="card-head"><h3>Đổi pin gần đây</h3><button class="link-btn" onclick="go('swap')">Lịch sử</button></div>
+        ${recent.length ? `<div class="list">${recent.map(swapRow).join("")}</div>` : `<div class="empty">${icon("swap", "ic")}<br>Chưa có lượt đổi pin nào</div>`}</div>
+    </div></div>`;
+}
+
+function adminHomePage() {
+  const u = state.user, ov = state.adminOverview || {}, riders = ov.riders || [];
+  const openAlerts = state.alerts.filter((a) => a.status === "OPEN");
+  const faultSlots = state.stations.reduce((n, s) => n + s.slots.filter((x) => x.status === "FAULT" || x.status === "QUARANTINE").length, 0);
+  const onlineCnt = state.stations.filter((s) => s.status === "ONLINE").length;
+  const recent = (ov.recent_swaps || state.swaps).slice(0, 5);
+
+  return `<div class="stack">
+    <div class="hero-card"><div class="hero-row">
+      <div><span class="hero-chip" style="margin-bottom:8px;display:inline-flex">${icon("shield")} TRUNG TÂM ĐIỀU HÀNH NOC</span>
+        <h2>Xin chào, ${esc(u.full_name)}</h2>
+        <p>Giám sát toàn mạng lưới trạm đổi pin, điều chỉnh dòng sạc, còi báo &amp; xử lý sự cố theo thời gian thực.</p></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <span class="hero-chip">${onlineCnt}/${state.stations.length} trạm Online</span>
+        <span class="hero-chip">${openAlerts.length} cảnh báo mở</span>
+      </div></div></div>
+    ${openAlerts.length ? `<div class="banner" style="background:var(--danger-soft);border-color:var(--danger)" onclick="go('safety')"><div class="bn-ic" style="background:var(--danger);color:#fff">${icon("alert")}</div>
+      <div><b>Có ${openAlerts.length} cảnh báo chưa xử lý${faultSlots ? ` (${faultSlots} ngăn cần kiểm tra)` : ""}</b><span>Chạm để vào Giám sát &amp; Sửa chữa ngay</span></div></div>` : ""}
+    <div class="kpis">
+      <div class="kpi"><span>Tổng doanh thu</span><b style="color:var(--primary)">${cnt("rev", ov.total_revenue_vnd || 0, { vnd: true })}</b></div>
+      <div class="kpi"><span>Lượt đổi hoàn tất</span><b>${cnt("swaps", ov.completed_swaps || 0)}</b></div>
+      <div class="kpi"><span>Tổng điện năng cấp</span><b>${cnt("kwh", ov.total_kwh || 0, { dec: 2, suffix: " kWh" })}</b></div>
+      <div class="kpi"><span>Khách hàng đăng ký</span><b>${cnt("riders", riders.length)}</b></div>
+    </div>
+    ${adminAnalytics(ov)}
+    <div class="quick-actions">
+      <div class="qa" onclick="go('safety')"><div class="qa-ic b-red">${icon("shield")}</div>Sửa chữa &amp; Còi</div>
+      <div class="qa" onclick="go('stations')"><div class="qa-ic b-blue">${icon("pin")}</div>Sơ đồ 6 ngăn</div>
+      <div class="qa" onclick="go('battery')"><div class="qa-ic b-violet">${icon("battery")}</div>Đội pin BMS</div>
+      <div class="qa" onclick="go('customers')"><div class="qa-ic b-green">${icon("user")}</div>Khách &amp; Doanh thu</div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><div class="card-head"><h3>Tình trạng các trạm</h3><button class="link-btn" onclick="go('safety')">Điều khiển nhanh</button></div>
+        <div class="stack" style="gap:10px">${state.stations.map((s) => {
+          const faults = s.slots.filter((x) => x.status === "FAULT" || x.status === "QUARANTINE").length;
+          return `<div class="station-item" onclick="state.adminStation='${s.station_code}';go('safety')">
+            <div class="st-ic">${icon("cpu")}</div>
+            <div class="st-main"><div class="st-name">${esc(s.station_code)} — ${esc(s.name)}</div>
+              <div class="st-meta">${badge(s.status)}<span class="badge b-blue">Dòng sạc ${Number(s.max_charge_current_a || 14).toFixed(1)}A</span>
+              <span class="badge ${s.buzzer_on ? "b-red" : "b-gray"}">Còi: ${s.buzzer_on ? "KÊU" : "Tắt"}</span>
+              ${faults ? `<span class="badge b-warn">${faults} ngăn lỗi</span>` : ""}</div><div class="strip">${s.slots.map((x) => `<i class="${x.status}" title="Ngăn #${x.slot_number}: ${esc(VN[x.status] || x.status)}"></i>`).join("")}</div></div>
+            <div class="st-dist"><b>${s.cabinet_temp_c.toFixed(1)}°C</b>${s.smoke_ppm.toFixed(0)} ppm</div></div>`;
+        }).join("")}</div></div>
+      <div class="card"><div class="card-head"><h3>Giao dịch đổi pin mới nhất</h3><button class="link-btn" onclick="go('customers')">Xem tất cả</button></div>
+        ${recent.length ? `<div class="list">${recent.map(swapRow).join("")}</div>` : `<div class="empty">${icon("swap", "ic")}<br>Chưa có phiên đổi pin nào trên hệ thống</div>`}</div>
+    </div></div>`;
+}
+/* ---------- Biểu đồ & hiệu ứng số (Admin NOC + dùng chung) ---------- */
+function cnt(key, value, { dec = 0, vnd = false, suffix = "" } = {}) {
+  const v = Number(value) || 0;
+  const f = vnd ? fmtVnd(v) : v.toLocaleString("vi-VN", { minimumFractionDigits: dec, maximumFractionDigits: dec }) + suffix;
+  return `<span data-count="${v}" data-key="${key}" data-dec="${dec}" data-vnd="${vnd ? 1 : 0}" data-suffix="${suffix}">${f}</span>`;
+}
+function animateCounts() {
+  document.querySelectorAll("[data-count]").forEach((el) => {
+    const to = parseFloat(el.dataset.count), key = el.dataset.key, dec = +el.dataset.dec, vnd = el.dataset.vnd === "1", suf = el.dataset.suffix || "";
+    const fmt = (v) => (vnd ? fmtVnd(Math.round(v)) : Number(v).toLocaleString("vi-VN", { minimumFractionDigits: dec, maximumFractionDigits: dec }) + suf);
+    const prev = state.countCache[key];
+    state.countCache[key] = to;
+    if (prev === to || isNaN(to)) { el.textContent = fmt(to); return; }
+    const from = prev === undefined ? 0 : prev, t0 = performance.now(), dur = 900;
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+      el.textContent = fmt(from + (to - from) * e);
+      if (p < 1 && el.isConnected) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+function donutSvg(parts, total, centerLabel) {
+  const R = 52, C = 2 * Math.PI * R; let off = 0;
+  const segs = parts.filter((p) => p.v > 0).map((p) => {
+    const len = total ? (p.v / total) * C : 0, dash = Math.max(0, len - 4);
+    const s = `<circle cx="70" cy="70" r="${R}" fill="none" stroke="${p.color}" stroke-width="15" stroke-linecap="round" stroke-dasharray="${dash} ${C - dash}" stroke-dashoffset="${-off}"/>`;
+    off += len; return s;
+  }).join("");
+  return `<div class="donut"><svg viewBox="0 0 140 140"><circle cx="70" cy="70" r="${R}" fill="none" stroke="var(--surface-3)" stroke-width="15"/>${segs}</svg><div class="d-center"><div><b>${total}</b><span>${centerLabel}</span></div></div></div>`;
+}
+function adminAnalytics() {
+  const counts = {};
+  state.stations.forEach((s) => s.slots.forEach((x) => { counts[x.status] = (counts[x.status] || 0) + 1; }));
+  const defs = [["READY", "Sẵn sàng", "#10d9a0"], ["CHARGING", "Đang sạc", "#38bdf8"], ["EMPTY", "Trống", "#64748b"], ["RESERVED", "Giữ chỗ", "#fbbf24"], ["FAULT", "Lỗi BMS", "#fb923c"], ["QUARANTINE", "Cách ly", "#fb5d6d"]];
+  const total = defs.reduce((a, [k]) => a + (counts[k] || 0), 0);
+  return `<div class="analytics">
+    <div class="card chart-card"><div class="card-head"><h3>Doanh thu 7 ngày gần nhất</h3><span class="sub">Từ các giao dịch đổi pin hoàn tất</span></div><canvas id="revChart"></canvas></div>
+    <div class="card"><div class="card-head"><h3>Tình trạng ngăn pin toàn mạng</h3></div><div class="donut-wrap">${donutSvg(defs.map(([k, , c]) => ({ v: counts[k] || 0, color: c })), total, "ngăn pin")}
+      <div class="legend">${defs.map(([k, l, c]) => `<div><i style="background:${c}"></i>${l}<b>${counts[k] || 0}</b></div>`).join("")}</div></div></div></div>`;
+}
+function revenueSeries() {
+  const ov = state.adminOverview || {}, days = [], today = new Date();
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(today); d.setDate(d.getDate() - i);
+    days.push({ date: d.toISOString().slice(0, 10), label: ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][d.getDay()], v: 0 });
+  }
+  (ov.recent_swaps || []).filter((s) => s.state === "COMPLETED").forEach((s) => {
+    const row = days.find((x) => x.date === (s.completed_at || s.created_at || "").slice(0, 10));
+    if (row) row.v += Number(s.fee_vnd) || 0;
+  });
+  return days;
+}
+function drawRevenueChart() {
+  const cv = $("revChart"); if (!cv) return;
+  const data = revenueSeries(), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = 220;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const c = cv.getContext("2d"); c.scale(dpr, dpr);
+  const cs = getComputedStyle(cv), muted = cs.getPropertyValue("--muted").trim(), border = cs.getPropertyValue("--border").trim(), prim = cs.getPropertyValue("--primary").trim() || "#10d9a0";
+  const max = Math.max(1, ...data.map((d) => d.v)) * 1.3, L = 16, R = 16, T = 26, B = 30, iw = w - L - R, ih = h - T - B;
+  const pts = data.map((d, i) => [L + (i / (data.length - 1)) * iw, T + ih * (1 - d.v / max)]);
+  c.strokeStyle = border; c.lineWidth = 1;
+  for (let i = 0; i <= 3; i++) { const y = T + (ih * i) / 3; c.beginPath(); c.moveTo(L, y); c.lineTo(w - R, y); c.stroke(); }
+  const path = () => { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], cx = (x0 + x1) / 2; c.bezierCurveTo(cx, y0, cx, y1, x1, y1); } };
+  const g = c.createLinearGradient(0, T, 0, T + ih); g.addColorStop(0, prim + "66"); g.addColorStop(1, prim + "00");
+  path(); c.lineTo(pts[pts.length - 1][0], T + ih); c.lineTo(pts[0][0], T + ih); c.closePath(); c.fillStyle = g; c.fill();
+  path(); c.strokeStyle = prim; c.lineWidth = 3; c.lineJoin = "round"; c.lineCap = "round"; c.stroke();
+  c.font = "600 11px Inter, sans-serif"; c.textAlign = "center";
+  data.forEach((d, i) => {
+    const [x, y] = pts[i];
+    c.fillStyle = muted; c.fillText(d.label, x, h - 10);
+    if (d.v > 0) {
+      c.beginPath(); c.arc(x, y, 5.5, 0, Math.PI * 2); c.fillStyle = prim; c.fill();
+      c.beginPath(); c.arc(x, y, 2.4, 0, Math.PI * 2); c.fillStyle = "#fff"; c.fill();
+      c.fillStyle = cs.getPropertyValue("--text").trim(); c.fillText(Math.round(d.v / 1000) + "k", x, y - 12);
+    }
+  });
+  if (!data.some((d) => d.v > 0)) { c.fillStyle = muted; c.font = "500 12px Inter, sans-serif"; c.fillText("Chưa có doanh thu trong 7 ngày — hãy thử một phiên đổi pin!", w / 2, T + ih / 2 - 6); }
+}
+AFTER.home = () => { if (isAdmin()) drawRevenueChart(); };
+
+function swapRow(s) {
+  return `<div class="list-item"><div class="li-ic ${BADGE[s.state] || "b-gray"}">${icon("swap")}</div><div class="li-main"><div class="li-title">${esc(s.station_name || s.station_code)}</div>
+    <div class="li-sub">${esc(s.session_code)} · ${fmtTime(s.created_at)} · ${s.auth_method}</div></div>
+    <div class="li-end">${s.state === "COMPLETED" ? fmtVnd(s.fee_vnd) : badge(s.state)}<span>${s.state === "COMPLETED" ? fmtKwh(s.energy_delta_wh) : ""}</span></div></div>`;
+}
+function stationItem(s) {
+  const d = distKm(s);
+  return `<div class="station-item ${state.selectedStation === s.station_code && state.page === "stations" ? "active" : ""}" onclick="selectStation('${s.station_code}')">
+    <div class="st-ic">${icon("bolt")}</div><div class="st-main"><div class="st-name">${esc(s.name)}</div><div class="st-addr">${esc(s.address)}</div>
+    <div class="st-meta">${badge(s.status)}<span class="badge b-green">${readyCount(s)} pin đầy</span><span class="badge b-gray">${emptyCount(s)} ngăn trống</span></div></div>
+    <div class="st-dist"><b>${d.toFixed(1)}</b>km</div></div>`;
+}
+
+/* ---------------------------- TRẠM ---------------------------- */
+async function selectStation(code) {
+  state.selectedStation = code; state.page = "stations"; location.hash = "stations";
+  try { state.history = (await apiFetch(`/api/telemetry/history?station_code=${encodeURIComponent(code)}&limit=40`)).history || []; } catch (_) {}
+  renderChrome(); renderPage();
+}
+function mapSvg() {
+  const sts = state.stations; if (!sts.length) return "";
+  const lats = sts.map((s) => s.lat).concat(state.pos.lat), lngs = sts.map((s) => s.lng).concat(state.pos.lng);
+  const minLa = Math.min(...lats) - 0.01, maxLa = Math.max(...lats) + 0.01, minLn = Math.min(...lngs) - 0.01, maxLn = Math.max(...lngs) + 0.01;
+  const W = 640, H = 300, X = (ln) => ((ln - minLn) / (maxLn - minLn)) * W, Y = (la) => H - ((la - minLa) / (maxLa - minLa)) * H;
+  const roads = [[0, 80, W, 110], [0, 210, W, 190], [120, 0, 170, H], [380, 0, 340, H], [0, 150, W, 150]].map(([a, b, c, d]) => `<path d="M${a} ${b} L${c} ${d}" stroke="var(--border)" stroke-width="9" stroke-linecap="round"/>`).join("");
+  const pins = sts.map((s) => { const x = X(s.lng), y = Y(s.lat), col = s.status === "ONLINE" ? "#10b981" : s.status === "EMERGENCY" ? "#ef4444" : "#f59e0b", sel = s.station_code === state.selectedStation;
+    return `<g class="map-pin" onclick="selectStation('${s.station_code}')"><circle class="ping" cx="${x}" cy="${y}" r="6" fill="${col}"/><circle class="pin-body" cx="${x}" cy="${y}" r="${sel ? 15 : 12}" fill="${col}" stroke="#fff" stroke-width="3"/>
+      <text x="${x}" y="${y + 4}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${readyCount(s)}</text><text x="${x}" y="${y - 22}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">${esc(s.station_code)}</text></g>`; }).join("");
+  const me = `<g><circle cx="${X(state.pos.lng)}" cy="${Y(state.pos.lat)}" r="18" fill="#0ea5e9" opacity=".2"/><circle cx="${X(state.pos.lng)}" cy="${Y(state.pos.lat)}" r="7" fill="#0ea5e9" stroke="#fff" stroke-width="3"/></g>`;
+  return `<div class="map-wrap"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice"><rect width="${W}" height="${H}" fill="var(--surface-2)"/>${roads}${pins}${me}</svg></div>`;
+}
+PAGES.stations = () => {
+  const st = stationOf(state.selectedStation) || state.stations[0];
+  if (!st) return `<div class="empty">Đang tải danh sách trạm…</div>`;
+  const rule = st.safety_rule || {};
+  const admin = isAdmin();
+  return `<div class="grid-2 wide-left"><div class="stack">
+      <div class="card"><div class="card-head"><h3>Bản đồ mạng lưới</h3><button class="btn btn-sm btn-soft" onclick="locate()">${icon("nav")} Vị trí của tôi</button></div>${mapSvg()}
+        <p class="small muted" style="margin:10px 0 0">Số trong vòng tròn = số pin đầy sẵn sàng. Chấm xanh dương là vị trí của bạn${state.pos.real ? "" : " (mặc định: Hà Nội)"}.</p></div>
+      <div class="card"><div class="card-head"><div><h3>${esc(st.name)}</h3><div class="sub">${esc(st.address)}</div></div>${badge(st.status)}</div>
+        <div class="row-between" style="margin-bottom:14px;flex-wrap:wrap"><div class="filter-chips"><span class="badge b-green">${readyCount(st)} pin đầy</span><span class="badge b-blue">${st.slots.filter((s) => s.status === "CHARGING").length} đang sạc</span><span class="badge b-gray">${emptyCount(st)} trống</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-ghost" onclick="toggleFav('${st.station_code}')" style="${isFav(st.station_code) ? "color:var(--danger)" : ""}">${icon("heart")} ${isFav(st.station_code) ? "Đã lưu" : "Lưu"}</button>
+          <button class="btn btn-sm btn-ghost" onclick="openMaps('${st.station_code}')">${icon("nav")} Chỉ đường</button>
+          ${admin
+            ? `<button class="btn btn-sm btn-primary" onclick="state.adminStation='${st.station_code}';go('safety')">${icon("shield")} Điều khiển &amp; Sửa chữa</button>`
+            : `<button class="btn btn-sm btn-primary" onclick="swapAt('${st.station_code}')">${icon("swap")} Đổi pin tại đây</button>`}
+          </div></div>
+        <div class="slots-grid">${st.slots.map(slotCard).join("")}</div></div>
+      ${admin ? `<div class="card"><div class="card-head"><h3>Cảm biến thời gian thực</h3><span class="sub">Nhiệt độ tủ (°C) &amp; khói MQ-2</span></div><canvas id="telemetryChart" class="chart"></canvas></div>` : ""}
+    </div>
+    <div class="stack"><div class="card"><div class="card-head"><h3>Danh sách trạm</h3><span class="sub">Gần nhất trước</span></div><div class="stack" style="gap:10px">${sortedStations().map(stationItem).join("")}</div></div>
+      <div class="card"><h3 style="margin-bottom:12px">${admin ? "Thông số kỹ thuật tủ" : "Thông tin &amp; Biểu phí"}</h3><div class="metric-list" style="grid-template-columns:1fr 1fr">
+        ${admin ? `
+          <div class="metric"><span>Nhiệt độ tủ</span><b>${st.cabinet_temp_c.toFixed(1)}°C</b></div><div class="metric"><span>Khói MQ-2</span><b>${st.smoke_ppm.toFixed(0)} ppm</b></div>
+          <div class="metric"><span>Dòng sạc max</span><b>${Number(st.max_charge_current_a || 14).toFixed(1)} A</b></div><div class="metric"><span>Còi tủ</span><b>${st.buzzer_on ? "Đang kêu" : "Tắt"}</b></div>
+          <div class="metric"><span>Quạt</span><b>${st.fan_on ? "Bật" : "Tắt"}</b></div><div class="metric"><span>Chữa cháy</span><b>${st.fire_suppression_on ? "Đã xả" : "Sẵn sàng"}</b></div>
+        ` : `
+          <div class="metric"><span>Khoảng cách</span><b>${distKm(st).toFixed(1)} km</b></div><div class="metric"><span>Giờ mở cửa</span><b>24/7</b></div>
+        `}
+        <div class="metric"><span>Phí mở tủ</span><b>${fmtVnd(rule.swap_base_fee_vnd)}</b></div><div class="metric"><span>Giá điện</span><b>${fmtVnd(rule.price_per_kwh_vnd)}/kWh</b></div></div></div></div></div>`;
+};
+AFTER.stations = () => { if (isAdmin()) drawChart(); };
+function swapAt(code) { state.swapStation = code; go("swap"); }
+
+/* ---------------------------- ĐỔI PIN ---------------------------- */
+const SWAP_STEPS = [["Xác thực", "Quét QR hoặc quẹt thẻ RFID"], ["Đặt pin cũ", "Ngăn trống tự động mở khóa"], ["Kiểm tra BMS", "Đo SoH, lệch cell, nhiệt độ"], ["Lấy pin đầy", "Mở ngăn pin đã sạc đầy"], ["Thanh toán", "Tự động trừ ví theo kWh"]];
+PAGES.swap = () => {
+  const sw = state.activeSwap, b = state.activeBattery;
+  const code = state.swapStation || (sortedStations()[0] || {}).station_code || state.selectedStation;
+  const st = stationOf(code), est = estimateFee(st), blocked = st && st.status !== "ONLINE";
+  const active = sw ? ({ AWAITING_RETURN: 1, DISPENSING: 3 }[sw.state] ?? 0) : -1;
+  const left = state.qr ? Math.max(0, state.qr.expires_at_epoch - Math.floor(Date.now() / 1000)) : 0;
+
+  const startCard = `<div class="card"><div class="card-head"><h3>Bắt đầu đổi pin</h3><span class="sub">QR động hoặc thẻ RFID</span></div>
+    ${b ? `<div class="metric-list" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px"><div class="metric"><span>Pin hiện tại</span><b>${b.soc.toFixed(0)}%</b></div><div class="metric"><span>SoH</span><b>${b.soh.toFixed(0)}%</b></div><div class="metric"><span>Mã pin</span><b style="font-size:12px">${esc(b.battery_uid)}</b></div></div>`
+      : `<div class="hint-box warn">Tài khoản này không có pin gắn trên xe nên không thể đổi pin. Hãy đăng nhập tài khoản khách (vd. Khoa 0912345678).</div>`}
+    <label class="field"><span>Chọn trạm</span><select class="select" id="swapStation" onchange="state.swapStation=this.value;state.qr=null;renderPage()">${sortedStations().map((s) => `<option value="${s.station_code}" ${s.station_code === code ? "selected" : ""}>${esc(s.name)} · ${distKm(s).toFixed(1)} km · ${readyCount(s)} pin đầy</option>`).join("")}</select></label>
+    ${est ? `<div class="swap-pair"><div class="sp"><b>${b.soc.toFixed(0)}%</b><span>Pin cũ</span></div><div class="arrow">${icon("arrowRight")}</div><div class="sp"><b style="color:var(--primary)">${est.soc.toFixed(0)}%</b><span>Pin mới (tốt nhất)</span></div></div>
+      <div class="estimate"><span>Ước tính ${est.kwh.toFixed(2)} kWh</span><b>≈ ${fmtVnd(est.fee)}</b></div>` : st ? `<div class="hint-box warn">Trạm này hiện không có pin đầy đạt chuẩn hoặc chưa tính được phí.</div>` : ""}
+    ${state.qr ? `<div class="qr-card"><canvas id="qrCanvas" width="132" height="132"></canvas><div><div class="small muted">Mã hết hạn sau</div><div class="countdown" id="qrCountdown">${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}</div><div class="qr-token">${esc(state.qr.qr_token)}</div></div></div>` : ""}
+    ${blocked ? `<div class="hint-box warn">⚠ Trạm này hiện ở trạng thái <b>${esc(VN[st.status] || st.status)}</b> nên tạm thời không nhận đổi pin. Vui lòng chọn trạm khác.</div>` : ""}
+    <div class="ctl-grid mt"><button class="btn btn-ghost btn-lg" ${b ? "" : "disabled"} onclick="genQr()">${icon("qr")} ${state.qr ? "Tạo mã mới" : "Tạo mã QR"}</button>
+      <button class="btn btn-primary btn-lg" ${b && !sw && !blocked ? "" : "disabled"} onclick="startSwap('QR')">${icon("bolt")} Quét & bắt đầu</button></div>
+    <p class="small muted" style="margin:12px 0 0">Hoặc quẹt thẻ RFID <b>${esc(state.user.rfid_uid || "—")}</b> tại tủ (Tầng 1) — phiên sẽ tự hiện ở đây.</p></div>`;
+
+  const progress = `<div class="card"><div class="card-head"><h3>Tiến trình</h3>${sw ? badge(sw.state) : '<span class="badge b-gray">Chưa có phiên</span>'}</div>
+    <div class="stepper">${SWAP_STEPS.map(([t, d], i) => `<div class="step ${i < active ? "done" : i === active ? "active" : ""}"><div class="s-dot">${i < active ? icon("check") : i + 1}</div><div><b>${t}</b><span>${d}</span></div></div>`).join("")}</div>
+    ${sw ? `<div class="hint-box mt"><b>${esc(sw.session_code)}</b> · ${esc(sw.station_code)} · ${sw.auth_method}<br>Trả pin <b>${esc(sw.returned_battery_uid)}</b> → Ngăn <b>#${sw.return_slot_number}</b> · Nhận <b>${esc(sw.dispensed_battery_uid)}</b> ở Ngăn <b>#${sw.dispense_slot_number}</b></div>
+      <div class="ctl-grid">${sw.state === "AWAITING_RETURN" ? `<button class="btn btn-warn" onclick="stepReturn('${sw.session_code}')">Giả lập: đã đặt pin cũ</button><button class="btn btn-ghost" onclick="cancelSwap('${sw.session_code}')">Hủy phiên</button>`
+        : sw.state === "DISPENSING" ? `<button class="btn btn-primary" style="grid-column:span 2" onclick="stepDispense('${sw.session_code}')">Giả lập: đã lấy pin đầy & thanh toán</button>` : ""}</div>
+      <p class="small muted" style="margin:10px 0 0">Bạn cũng có thể thao tác trên <b>Bàn phần cứng Tầng 1</b> (cổng 8081) — màn hình này tự cập nhật.</p>` : `<div class="empty">${icon("qr", "ic")}<br>Tạo mã QR rồi bắt đầu để mở ngăn đổi pin</div>`}</div>`;
+
+  return `<div class="stack"><div class="grid-2">${startCard}${progress}</div>
+    <div class="card"><div class="card-head"><h3>Lịch sử đổi pin</h3><span class="sub">${state.swaps.length} phiên</span></div>
+      ${state.swaps.length ? `<div class="table-wrap"><table><thead><tr><th>Mã phiên</th><th>Khách</th><th>Trạm</th><th>Xác thực</th><th>SoC</th><th>Năng lượng</th><th>Phí</th><th>Trạng thái</th></tr></thead><tbody>${state.swaps.map((s) => `<tr><td><b>${esc(s.session_code)}</b></td><td>${esc(s.full_name)}</td><td>${esc(s.station_code)}</td><td>${s.auth_method}</td><td>${s.return_soc != null ? s.return_soc.toFixed(0) : "-"}% → ${s.dispense_soc != null ? s.dispense_soc.toFixed(0) : "-"}%</td><td>${fmtKwh(s.energy_delta_wh)}</td><td><b>${fmtVnd(s.fee_vnd)}</b></td><td>${badge(s.state)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Chưa có lịch sử</div>`}</div></div>`;
+};
+AFTER.swap = () => {
+  if (state.qr) drawQr(state.qr.qr_token);
+  clearInterval(state.qrTimer);
+  if (state.qr) state.qrTimer = setInterval(() => {
+    const el = $("qrCountdown"); if (!el) return clearInterval(state.qrTimer);
+    const left = Math.max(0, state.qr.expires_at_epoch - Math.floor(Date.now() / 1000));
+    el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    if (left <= 0) { clearInterval(state.qrTimer); state.qr = null; toast("Mã QR đã hết hạn, hãy tạo mã mới", "warn"); renderPage(); }
+  }, 1000);
+};
+/** QR minh họa (mẫu pixel sinh từ token). Mã thật chạy ở token SWAPQR-… do Tầng 2 ký HMAC. */
+function drawQr(text) {
+  const cv = $("qrCanvas"); if (!cv) return; const c = cv.getContext("2d"), n = 25, cell = Math.floor(cv.width / n);
+  c.fillStyle = "#fff"; c.fillRect(0, 0, cv.width, cv.height);
+  let h = 2166136261; for (const ch of text) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  const finder = (ox, oy) => { c.fillStyle = "#0f172a"; c.fillRect(ox * cell, oy * cell, 7 * cell, 7 * cell); c.fillStyle = "#fff"; c.fillRect((ox + 1) * cell, (oy + 1) * cell, 5 * cell, 5 * cell); c.fillStyle = "#0f172a"; c.fillRect((ox + 2) * cell, (oy + 2) * cell, 3 * cell, 3 * cell); };
+  finder(0, 0); finder(n - 7, 0); finder(0, n - 7); c.fillStyle = "#0f172a";
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { if ((x < 8 && y < 8) || (x >= n - 8 && y < 8) || (x < 8 && y >= n - 8)) continue; h = Math.imul(h ^ (x * 31 + y * 17 + 7), 16777619); if ((h >>> 7) & 1) c.fillRect(x * cell, y * cell, cell, cell); }
+}
+async function genQr() {
+  try { state.qr = await post("/api/auth/qr-token", { station_code: $("swapStation").value }); renderPage(); toast("Đã tạo mã QR mới", "success"); } catch (e) { toast(e.message, "error"); }
+}
+async function startSwap() {
+  try {
+    const code = $("swapStation").value;
+    if (!state.qr || state.qr.station_code !== code) await genQr();
+    const r = await post("/api/swaps/initiate", { station_code: code, auth_method: "QR", qr_token: state.qr.qr_token });
+    state.qr = null; clearInterval(state.qrTimer); toast(`Đã mở Ngăn #${r.swap.return_slot_number} — hãy đặt pin cũ vào`, "success"); await refreshCore();
+  } catch (e) { toast(e.message, "error"); }
+}
+async function stepReturn(c) { try { await post(`/api/swaps/${c}/return`); toast("BMS đạt chuẩn, đã mở ngăn pin đầy", "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); } }
+async function stepDispense(c) { try { await post(`/api/swaps/${c}/dispense`); await refreshCore(); } catch (e) { toast(e.message, "error"); } }
+function cancelSwap(c) { confirmDialog("Hủy phiên đổi pin?", "Ngăn đã giữ chỗ sẽ được giải phóng.", "Hủy phiên", async () => { try { await post(`/api/swaps/${c}/cancel`); toast("Đã hủy phiên", "info"); await refreshCore(); } catch (e) { toast(e.message, "error"); } }, true); }
+function showReceipt(s) {
+  pushNotif({ type: "success", title: "Thanh toán thành công", body: `${fmtVnd(s.fee_vnd)} cho phiên ${s.session_code}` });
+  const st = state.stats || {};
+  openModal(`<div class="modal-center"><div class="success-ic">${icon("check")}</div><h3>Đổi pin thành công!</h3><p class="muted small">Hóa đơn điện tử · ${esc(s.session_code)}</p>
+    <div class="receipt-total">${fmtVnd(s.fee_vnd)}</div>
+    <div style="text-align:left"><div class="receipt-row"><span>Trạm</span><b>${esc(s.station_name || s.station_code)}</b></div><div class="receipt-row"><span>Pin cũ → pin mới</span><b>${s.return_soc != null ? s.return_soc.toFixed(0) : "-"}% → ${s.dispense_soc != null ? s.dispense_soc.toFixed(0) : "-"}%</b></div>
+      <div class="receipt-row"><span>Năng lượng nạp</span><b>${fmtKwh(s.energy_delta_wh)}</b></div><div class="receipt-row"><span>CO₂ giảm thải (ước tính)</span><b style="color:var(--primary)">${((s.energy_delta_wh / 1000) * 0.8).toFixed(2)} kg</b></div>
+      <div class="receipt-row"><span>Số dư ví còn lại</span><b>${fmtVnd(state.wallet.wallet_balance_vnd)}</b></div></div>
+    <button class="btn btn-primary btn-lg btn-block mt" onclick="closeModal()">Hoàn tất</button></div>`);
+}
+
+/* ---------------------------- VÍ ---------------------------- */
+const PAY = [["MOMO_QR", "Momo", "#d82d8b"], ["ZALOPAY", "ZaloPay", "#0068ff"], ["BANK_TRANSFER", "Ngân hàng", "#0f766e"], ["VISA_CARD", "Thẻ", "#1d4ed8"]];
+PAGES.wallet = () => {
+  const txs = state.wallet.transactions || [], daily = (state.stats && state.stats.daily_spending) || [], max = Math.max(1, ...daily.map((d) => d.spent_vnd));
+  const dow = (d) => ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(d).getDay()];
+  return `<div class="stack"><div class="grid-2"><div class="stack">
+    <div class="wallet-card"><div><div class="w-label">Số dư khả dụng</div><div class="w-balance">${cnt("wal", state.wallet.wallet_balance_vnd || 0, { vnd: true })}</div><div class="chip-ic"></div></div><div class="w-row"><span class="small">${esc(state.user.full_name)}</span><span class="small">SmartSwap Pay</span></div></div>
+    <div class="card"><div class="card-head"><h3>Nạp tiền vào ví</h3></div>
+      <div class="pay-methods">${PAY.map(([k, l, col]) => `<div class="pay-method ${state.payMethod === k ? "active" : ""}" onclick="state.payMethod='${k}';renderPage()"><div class="pm-logo" style="background:${col}">${l[0]}</div>${l}</div>`).join("")}</div>
+      <div class="amount-grid">${[50000, 100000, 200000, 500000, 1000000].map((a) => `<button class="amount-opt" onclick="topup(${a})">+${(a / 1000).toLocaleString("vi-VN")}k</button>`).join("")}
+        <button class="amount-opt" onclick="topupCustom()">Khác…</button></div>
+      <p class="small muted" style="margin:0">Môi trường demo: nạp tiền được mô phỏng, không trừ tiền thật.</p></div></div>
+    <div class="stack"><div class="card"><div class="card-head"><h3>Chi tiêu 7 ngày qua</h3><span class="sub">Tổng ${fmtVnd(daily.reduce((a, d) => a + d.spent_vnd, 0))}</span></div>
+      <div class="bars">${daily.map((d) => `<div class="bar ${d.spent_vnd ? "" : "zero"}"><em>${d.spent_vnd ? Math.round(d.spent_vnd / 1000) + "k" : ""}</em><i style="height:${Math.max(3, (d.spent_vnd / max) * 100)}%"></i><span>${dow(d.date)}</span></div>`).join("")}</div></div>
+      <div class="card"><h3 style="margin-bottom:10px">Biểu phí</h3>${(() => { const s = stationOf(state.selectedStation) || state.stations[0]; const r = s && s.safety_rule; return r ? `<div class="receipt-row"><span>Phí mở tủ</span><b>${fmtVnd(r.swap_base_fee_vnd)}</b></div><div class="receipt-row"><span>Đơn giá điện</span><b>${fmtVnd(r.price_per_kwh_vnd)} / kWh</b></div><div class="receipt-row"><span>Pin chuẩn</span><b>LFP 60V 30Ah · 1,8 kWh</b></div><p class="small muted" style="margin:10px 0 0">Phí = phí mở tủ + (kWh chênh lệch × đơn giá).</p>` : ""; })()}</div></div></div>
+    <div class="card"><div class="card-head"><h3>Lịch sử giao dịch</h3><button class="btn btn-sm btn-ghost" onclick="exportCsv()">${icon("download")} Xuất CSV</button></div>
+      ${txs.length ? `<div class="list">${txs.map((t) => `<div class="list-item"><div class="li-ic ${t.amount_vnd >= 0 ? "b-green" : "b-red"}">${icon(t.amount_vnd >= 0 ? "plus" : "swap")}</div><div class="li-main"><div class="li-title">${esc(t.description)}</div><div class="li-sub">${esc(t.tx_code)} · ${esc(t.payment_method)} · ${fmtTime(t.created_at)}</div></div><div class="li-end ${t.amount_vnd >= 0 ? "amount-pos" : "amount-neg"}">${t.amount_vnd >= 0 ? "+" : ""}${fmtVnd(t.amount_vnd)}<span>Dư ${fmtVnd(t.balance_after_vnd)}</span></div></div>`).join("")}</div>` : `<div class="empty">Chưa có giao dịch</div>`}</div></div>`;
+};
+async function topup(amount) {
+  try { const r = await post("/api/wallet/topup", { amount_vnd: amount, payment_method: state.payMethod }); toast(`Nạp ${fmtVnd(amount)} thành công. Số dư: ${fmtVnd(r.wallet_balance_vnd)}`, "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); }
+}
+function topupCustom() {
+  openModal(`<h3>Nhập số tiền nạp</h3><label class="field" style="margin-top:14px"><span>Số tiền (VND)</span><div class="input-wrap"><input id="customAmt" type="number" min="1000" step="1000" placeholder="VD: 150000"></div></label>
+    <div class="row-between"><button class="btn btn-ghost" style="flex:1" onclick="closeModal()">Hủy</button><button class="btn btn-primary" style="flex:1" onclick="const v=parseInt($('customAmt').value,10);closeModal();if(v>0)topup(v)">Nạp tiền</button></div>`);
+}
+function exportCsv() {
+  const rows = [["Mã GD", "Loại", "Số tiền", "Số dư sau", "Phương thức", "Nội dung", "Thời gian"], ...(state.wallet.transactions || []).map((t) => [t.tx_code, t.tx_type, t.amount_vnd, t.balance_after_vnd, t.payment_method, t.description, t.created_at])];
+  const csv = "\ufeff" + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = "smartswapev_giao_dich.csv"; a.click();
+  toast("Đã xuất file CSV", "success");
+}
+
+/* ---------------------------- PIN & BMS ---------------------------- */
+PAGES.battery = () => {
+  const mine = state.activeBattery;
+  if (!isAdmin()) {
+    const range = mine ? Math.round((mine.soc / 100) * 1.8 * 33 * (mine.soh / 100)) : 0;
+    const recentSwaps = state.swaps.slice(0, 5);
+    return `<div class="stack">
+      <div class="card"><div class="card-head"><h3>Pin đang gắn trên xe</h3>${mine ? badge(mine.bms_status) : ""}</div>
+        ${mine ? `<div class="battery-card">${gauge(mine.soc, batColor(mine.soc))}<div class="metric-list">
+          <div class="metric"><span>Mã pin</span><b style="font-size:13px">${esc(mine.battery_uid)}</b></div>
+          <div class="metric"><span>Quãng đường dự kiến</span><b>~${range} km</b></div>
+          <div class="metric"><span>Sức khỏe SoH</span><b>${mine.soh.toFixed(1)}%</b></div>
+          <div class="metric"><span>Điện áp</span><b>${mine.voltage_v.toFixed(1)} V</b></div>
+          <div class="metric"><span>Nhiệt độ</span><b>${mine.temp_c.toFixed(1)}°C</b></div>
+          <div class="metric"><span>Lệch cell ΔV</span><b>${mine.cell_delta_mv.toFixed(0)} mV</b></div>
+        </div></div>
+        <div class="hint-box mt">${mine.bms_status === "OK" ? "Pin đang hoạt động ổn định. Bạn nên đổi pin khi dung lượng xuống dưới 20% để đảm bảo hành trình." : "Hệ thống BMS ghi nhận bất thường trên pin này. Vui lòng ghé trạm gần nhất để đổi pin mới."}</div>
+        <button class="btn btn-primary btn-block mt" onclick="go('swap')">${icon("swap")} Tìm trạm &amp; Đổi pin</button>`
+        : `<div class="empty">${icon("battery", "ic")}<br>Tài khoản chưa gắn pin thuê bao.</div>`}
+      </div>
+      <div class="card"><div class="card-head"><h3>Nhật ký đổi pin của bạn</h3><button class="link-btn" onclick="go('swap')">Chi tiết</button></div>
+        ${recentSwaps.length ? `<div class="list">${recentSwaps.map(swapRow).join("")}</div>` : `<div class="empty">Chưa có lượt đổi pin nào</div>`}</div>
+    </div>`;
+  }
+
+  const list = state.batteries, ok = list.filter((b) => b.bms_status === "OK").length, bad = list.length - ok;
+  const avgSoh = list.length ? list.reduce((a, b) => a + b.soh, 0) / list.length : 0, charging = list.filter((b) => b.current_a > 1).length;
+  return `<div class="stack"><div class="kpis"><div class="kpi"><span>Tổng số pin</span><b>${list.length}</b></div><div class="kpi"><span>Đạt chuẩn BMS</span><b style="color:var(--primary)">${ok}</b></div>
+    <div class="kpi"><span>Cần sửa chữa</span><b style="color:${bad ? "var(--danger)" : "inherit"}">${bad}</b></div><div class="kpi"><span>SoH TB · đang sạc</span><b>${avgSoh.toFixed(0)}% · ${charging}</b></div></div>
+    <div class="card"><div class="card-head"><h3>Toàn bộ đội pin (CAN-Bus BMS)</h3><span class="sub">Cập nhật realtime · Admin</span></div><div class="table-wrap"><table><thead><tr><th>Mã pin</th><th>SoC</th><th>SoH</th><th>Điện áp / Dòng</th><th>Nhiệt độ</th><th>ΔV cell</th><th>Chu kỳ</th><th>Vị trí</th><th>BMS</th><th>Thao tác</th></tr></thead><tbody>
+    ${list.map((b) => `<tr><td><b>${esc(b.battery_uid)}</b></td><td><span class="mini-bar"><i style="width:${b.soc}%"></i></span>${b.soc.toFixed(0)}%</td><td>${b.soh.toFixed(0)}%</td><td>${b.voltage_v.toFixed(1)}V / ${b.current_a.toFixed(1)}A</td><td>${b.temp_c.toFixed(1)}°C</td><td>${b.cell_delta_mv.toFixed(0)} mV</td><td>${b.cycle_count}</td>
+      <td>${b.holder_type === "SLOT" ? `${esc(b.station_code || "")} #${b.slot_number || ""}` : b.holder_type === "USER" ? "Xe: " + esc(b.holder_full_name || b.holder_username) : "Kho dự phòng"}</td>
+      <td>${badge(b.bms_status)}</td>
+      <td>${b.holder_type === "SLOT" && b.bms_status !== "OK" ? `<button class="btn btn-sm btn-primary" onclick="repairSlot('${esc(b.station_code)}', ${b.slot_number})">Sửa ngăn</button>` : '<span class="muted small">—</span>'}</td></tr>`).join("")}</tbody></table></div></div></div>`;
+};
+
+/* ---------------------------- GIÁM SÁT & SỬA CHỮA (ADMIN) ---------------------------- */
+PAGES.safety = () => {
+  if (!isAdmin()) return `<div class="empty">Khu vực chỉ dành cho tài khoản quản trị.</div>`;
+  const f = state.alertFilter, alerts = state.alerts.filter((a) => f === "ALL" || a.status === f);
+  const open = state.alerts.filter((a) => a.status === "OPEN").length, crit = state.alerts.filter((a) => a.severity === "CRITICAL" && a.status !== "RESOLVED").length;
+  const emergency = state.stations.filter((s) => s.status === "EMERGENCY").length, maint = state.stations.filter((s) => s.status === "MAINTENANCE" || s.status === "OFFLINE").length;
+  const alertsHtml = alerts.length ? alerts.map((a) => `<div class="alert-item ${a.severity} ${a.status}"><div class="al-main"><div class="row-between"><div style="display:flex;gap:6px">${badge(a.severity)}${badge(a.status)}</div><span class="small muted">${fmtTime(a.created_at)}</span></div>
+    <div class="al-msg">${esc(a.message)}</div><div class="small muted">${esc(a.station_code)}${a.slot_number ? " · Ngăn #" + a.slot_number : ""} · ${esc(a.alert_type)}</div></div>
+    <div class="al-actions">${a.status === "OPEN" ? `<button class="btn btn-sm btn-warn" onclick="alertAct(${a.id},'ack')">Xác nhận</button>` : ""}
+    ${a.status !== "RESOLVED" && a.slot_number ? `<button class="btn btn-sm btn-soft" onclick="repairSlot('${esc(a.station_code)}', ${a.slot_number})">Sửa ngăn #${a.slot_number}</button>` : ""}
+    ${a.status !== "RESOLVED" ? `<button class="btn btn-sm btn-primary" onclick="alertAct(${a.id},'resolve')">Đã xử lý</button>` : ""}</div></div>`).join("") : `<div class="empty">${icon("shield", "ic")}<br>Không có cảnh báo nào trong mục này</div>`;
+  return `<div class="stack"><div class="kpis"><div class="kpi"><span>Cảnh báo chưa xử lý</span><b style="color:${open ? "var(--danger)" : "var(--primary)"}">${open}</b></div><div class="kpi"><span>Nghiêm trọng</span><b>${crit}</b></div><div class="kpi"><span>Trạm khẩn cấp</span><b>${emergency}</b></div><div class="kpi"><span>Bảo trì / Mất kết nối</span><b>${maint}</b></div></div>
+    ${safetyConsole()}
+    ${adminSection()}
+    <div class="card"><div class="card-head"><h3>Trung tâm cảnh báo &amp; Xử lý sự cố</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><div class="filter-chips">${[["OPEN", "Mới"], ["ACKNOWLEDGED", "Đã xác nhận"], ["RESOLVED", "Đã xử lý"], ["ALL", "Tất cả"]].map(([k, l]) => `<span class="chip ${f === k ? "active" : ""}" onclick="state.alertFilter='${k}';renderPage()">${l}</span>`).join("")}</div>
+      <button class="btn btn-sm btn-ghost" onclick="state.alarmSound=!state.alarmSound;renderPage()">${state.alarmSound ? "🔔 Còi web: Bật" : "🔕 Còi web: Tắt"}</button></div></div>${alertsHtml}</div></div>`;
+};
+/* =====================================================================
+   TRUNG TÂM AN TOÀN: mức an toàn (từ - đến) · thực tế hiện tại · đề xuất xử lý · kịch bản sự cố
+   Ghi chú: "Safety Interlock", "Master Cut-off", "Safety Latch", "Còi cấp 1/2"... là tên gọi
+   mô phỏng cho đồ án, ánh xạ về các lệnh thật của Backend (SET_CHARGER, QUARANTINE_SLOT, ...).
+   ===================================================================== */
+const LVL_NAME = ["AN TOÀN", "CẢNH BÁO", "NGUY HIỂM"];
+const LVL_CLS = ["b-green", "b-warn", "b-red"];
+function lvlOf(v, warn, crit, dir) {
+  if (dir === "high") return v >= crit ? 2 : v >= warn ? 1 : 0;
+  return v <= crit ? 2 : v <= warn ? 1 : 0;
+}
+function stationMetrics(st) {
+  const occ = st.slots.filter((s) => s.battery_uid);
+  const by = (k, desc) => occ.slice().sort((a, b) => (desc ? b[k] - a[k] : a[k] - b[k]))[0];
+  return { st, rule: st.safety_rule || {}, cab: st.cabinet_temp_c, smoke: st.smoke_ppm, hot: by("slot_temp_c", true), lowSoh: by("soh", false), wide: by("cell_delta_mv", true), curA: Number(st.max_charge_current_a || 14), charging: st.slots.filter((s) => s.charger_on).length };
+}
+function recCurrent(m) {
+  const T = Math.max(m.cab, m.hot ? m.hot.slot_temp_c : 0), warn = m.rule.max_temp_warn || 48, crit = m.rule.max_temp_crit || 60;
+  if (T >= crit) return 0; if (T >= warn) return 6; if (T >= warn - 8) return 10; if (T >= warn - 16) return 14; return 20;
+}
+function zoneRow({ label, ic, value, unit, min, max, warn, crit, dir, dec = 1, note = "" }) {
+  const lvl = lvlOf(value, warn, crit, dir);
+  const p = (v) => Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100));
+  const pw = p(warn), pc = p(crit);
+  const bg = dir === "high"
+    ? `linear-gradient(90deg,#10d9a0 0 ${pw}%,#fbbf24 ${pw}% ${pc}%,#fb5d6d ${pc}% 100%)`
+    : `linear-gradient(90deg,#fb5d6d 0 ${pc}%,#fbbf24 ${pc}% ${pw}%,#10d9a0 ${pw}% 100%)`;
+  const rng = dir === "high"
+    ? `<span class="z0">An toàn &lt; ${warn}${unit}</span><span class="z1">Cảnh báo ${warn} – ${crit}${unit}</span><span class="z2">Nguy hiểm ≥ ${crit}${unit}</span>`
+    : `<span class="z0">An toàn &gt; ${warn}${unit}</span><span class="z1">Cảnh báo ${crit} – ${warn}${unit}</span><span class="z2">Nguy hiểm ≤ ${crit}${unit}</span>`;
+  return `<div class="zone-row lvl${lvl}"><div class="zr-head"><div class="zr-title">${icon(ic)} ${label}</div>
+    <div class="zr-now"><span class="muted small">Thực tế</span> <b>${Number(value).toFixed(dec)}${unit}</b> <span class="badge ${LVL_CLS[lvl]}">${LVL_NAME[lvl]}</span></div></div>
+    <div class="zone-bar" style="background:${bg}"><i class="zone-tick" style="left:${pw}%"></i><i class="zone-tick" style="left:${pc}%"></i><i class="zone-marker" style="left:${p(value)}%"><em>${Number(value).toFixed(dec)}</em></i></div>
+    <div class="zr-legend">${rng}</div>${note ? `<div class="zr-note">${note}</div>` : ""}</div>`;
+}
+const curCode = () => state.adminStation || state.selectedStation;
+async function sx(action, slot, extra = {}, msg) {
+  try { await post(`/api/stations/${curCode()}/control`, { action, slot_number: slot || 1, ...extra }); toast(msg || `Đã thực thi: ${action}`, "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); }
+}
+async function cutAll() {
+  const st = stationOf(curCode()); if (!st) return;
+  try {
+    for (const s of st.slots.filter((x) => x.charger_on)) await post(`/api/stations/${curCode()}/control`, { action: "SET_CHARGER", slot_number: s.slot_number, charger_on: false });
+    toast("Master Cut-off: đã ngắt dòng điện sạc toàn tủ", "success"); await refreshCore();
+  } catch (e) { toast(e.message, "error"); }
+}
+function pickStation(code) { state.adminStation = code; state.chargeSliderVal = null; renderPage(); }
+function buildRecs(m) {
+  const r = m.rule, recs = [], n = m.hot ? m.hot.slot_number : 1, st = m.st;
+  const T = Math.max(m.cab, m.hot ? m.hot.slot_temp_c : 0), tl = lvlOf(T, r.max_temp_warn, r.max_temp_crit, "high"), target = recCurrent(m);
+  const A = (label, run, cls = "btn-ghost") => ({ label, run, cls });
+  // 1. Nhiệt độ
+  if (tl === 2) recs.push({ sev: 2, ic: "thermo", title: `Quá nhiệt nghiêm trọng (${T.toFixed(1)}°C)`, why: "Nguy cơ thermal runaway. Không thể tự giảm → phải ngắt nguồn và cách ly ngay.",
+    auto: A("Khóa liên động: ngắt dòng + cách ly ngăn #" + n, async () => { await cutAll(); await sx("QUARANTINE_SLOT", n); }, "btn-danger"),
+    fallback: [A("Xả dập cháy", () => sx("TRIGGER_FIRE_SUPPRESSION", n, { active: true }), "btn-danger"), A("Còi cấp 2 (khẩn cấp)", () => sx("SET_BUZZER", n, { buzzer_on: true }, "Đã bật còi cấp 2"), "btn-warn")] });
+  else if (tl === 1) recs.push({ sev: 1, ic: "thermo", title: `Nhiệt độ cao (${T.toFixed(1)}°C)`, why: `Giảm dòng sạc xuống ${target}A và bật quạt để hạ nhiệt. Nếu sau ~5 phút không giảm: ngắt sạc ngăn nóng nhất.`,
+    auto: A(`Tự động giảm dòng sạc → ${target}A + bật quạt`, async () => { await sx("SET_CHARGE_CURRENT", n, { current_a: target }); await sx("SET_FAN", n, { fan_on: true }); }, "btn-warn"),
+    fallback: [A("Còi cấp 1 (cảnh báo)", () => sx("SET_BUZZER", n, { buzzer_on: true }, "Đã bật còi cấp 1")), A(`Ngắt sạc ngăn #${n}`, () => sx("SET_CHARGER", n, { charger_on: false }), "btn-warn")] });
+  else if (target > m.curA) recs.push({ sev: 0, ic: "bolt", title: "Có thể TĂNG dòng sạc", why: `Nhiệt độ ${T.toFixed(1)}°C còn rất thấp → an toàn để nâng dòng từ ${m.curA}A lên ${target}A (sạc nhanh hơn, phục vụ nhiều khách).`, auto: A(`Tăng dòng sạc → ${target}A`, () => sx("SET_CHARGE_CURRENT", n, { current_a: target }), "btn-primary"), fallback: [] });
+  else if (target < m.curA) recs.push({ sev: 1, ic: "bolt", title: "Nên GIẢM dòng sạc", why: `Nhiệt độ ${T.toFixed(1)}°C đang tiến gần ngưỡng → giảm dòng từ ${m.curA}A xuống ${target}A để phòng ngừa.`, auto: A(`Giảm dòng sạc → ${target}A`, () => sx("SET_CHARGE_CURRENT", n, { current_a: target }), "btn-warn"), fallback: [] });
+  // 2. Khói
+  const sl = lvlOf(m.smoke, r.max_smoke_warn, r.max_smoke_crit, "high");
+  if (sl === 2) recs.push({ sev: 2, ic: "smoke", title: `Khói nguy hiểm (${m.smoke.toFixed(0)} ppm)`, why: "Khả năng pin đang cháy âm ỉ. Ngắt toàn bộ sạc, bật quạt hút, xả dập cháy.", auto: A("Master Cut-off + Xả dập cháy", async () => { await cutAll(); await sx("TRIGGER_FIRE_SUPPRESSION", n, { active: true }); }, "btn-danger"), fallback: [A("Còi cấp 2", () => sx("SET_BUZZER", n, { buzzer_on: true }, "Đã bật còi cấp 2"), "btn-warn")] });
+  else if (sl === 1) recs.push({ sev: 1, ic: "smoke", title: `Phát hiện khói nhẹ (${m.smoke.toFixed(0)} ppm)`, why: "Bật quạt hút để loãng khói; nếu không giảm thì báo còi và ngắt sạc.", auto: A("Bật quạt hút khói", () => sx("SET_FAN", n, { fan_on: true }), "btn-warn"), fallback: [A("Còi cấp 1", () => sx("SET_BUZZER", n, { buzzer_on: true }, "Đã bật còi cấp 1")), A("Master Cut-off", cutAll, "btn-warn")] });
+  // 3. BMS
+  const wl = m.wide ? lvlOf(m.wide.cell_delta_mv, r.max_cell_delta_mv * 0.6, r.max_cell_delta_mv, "high") : 0;
+  if (wl > 0) recs.push({ sev: wl, ic: "cpu", title: `Lệch cell ${m.wide.cell_delta_mv.toFixed(0)} mV tại ngăn #${m.wide.slot_number}`, why: "Pin mất cân bằng → không sạc, không cấp cho khách. Cách ly rồi gửi kỹ thuật viên kiểm tra.", auto: A(`Cách ly ngăn #${m.wide.slot_number}`, () => sx("QUARANTINE_SLOT", m.wide.slot_number), wl === 2 ? "btn-danger" : "btn-warn"), fallback: [A("Sửa & khôi phục (sau kiểm tra)", () => sx("REPAIR_SLOT", m.wide.slot_number), "btn-primary")] });
+  const hl = m.lowSoh ? lvlOf(m.lowSoh.soh, r.min_soh_healthy + 8, r.min_soh_healthy, "low") : 0;
+  if (hl > 0) recs.push({ sev: hl, ic: "battery", title: `SoH thấp ${m.lowSoh.soh.toFixed(0)}% tại ngăn #${m.lowSoh.slot_number}`, why: "Pin xuống cấp → loại khỏi danh sách cấp phát, thay pin dự phòng.", auto: A(`Loại pin #${m.lowSoh.slot_number} khỏi cấp phát`, () => sx("QUARANTINE_SLOT", m.lowSoh.slot_number), "btn-warn"), fallback: [] });
+  // 4. Quá dòng cài đặt
+  if (m.curA > 22) recs.push({ sev: 2, ic: "bolt", title: `Dòng sạc cài đặt quá cao (${m.curA}A)`, why: "Vượt ngưỡng an toàn của pin LFP 60V 30Ah.", auto: A("Đặt về 14A", () => sx("SET_CHARGE_CURRENT", n, { current_a: 14 }), "btn-warn"), fallback: [] });
+  // 5. Trạng thái trạm
+  if (st.status === "EMERGENCY") recs.push({ sev: 2, ic: "alert", title: "Trạm đang ở chế độ KHẨN CẤP", why: "Khách không thể đổi pin. Sau khi đã kiểm tra hiện trường và nhiệt độ đã nguội mới được reset.", auto: A("Reset báo động (khi đã an toàn)", () => sx("RESET_ALARM", n), "btn-primary"), fallback: [A(`Mở chốt an toàn ngăn #${n} (Safety Latch)`, () => sx("UNLOCK_SLOT", n, {}, "Đã mở chốt an toàn — chỉ kỹ thuật viên thao tác"), "btn-warn")] });
+  if (st.status === "OFFLINE") recs.push({ sev: 1, ic: "alert", title: "Trạm mất kết nối", why: "Edge Fail-safe tại tủ vẫn tự bảo vệ. Kiểm tra nguồn/4G; chuyển bảo trì để chặn khách trong lúc chờ.", auto: A("Chuyển trạm sang Bảo trì", () => sx("SET_MAINTENANCE", n, { active: true }), "btn-warn"), fallback: [] });
+  recs.sort((a, b) => b.sev - a.sev);
+  return recs;
+}
+async function recAct(i, j) {
+  const rec = (window.__recs || [])[i]; if (!rec) return;
+  const a = j === "auto" ? rec.auto : rec.fallback[j]; if (a) await a.run();
+}
+async function applyAllRecs() {
+  const recs = (window.__recs || []).filter((r) => r.sev > 0);
+  if (!recs.length) return toast("Không có đề xuất cần xử lý — trạm đang an toàn", "info");
+  for (const r of recs) await r.auto.run();
+  toast(`Đã áp dụng ${recs.length} đề xuất tự động`, "success");
+}
+const SAFETY_SCENARIOS = [
+  { id: "heat", lvl: 1, tag: "Trung bình", ic: "thermo", title: "Pin nóng dần khi sạc", sign: "Nhiệt ngăn/tủ vào vùng cảnh báo, quạt chạy liên tục.", risk: "Nếu bỏ qua có thể leo lên ngưỡng nguy hiểm trong 10–15 phút.",
+    steps: ["Giảm dòng sạc xuống 6A (Smart Throttle).", "Bật quạt tủ, báo còi cấp 1 cho nhân viên trực.", "Theo dõi 5 phút: nếu < 45°C thì tăng dòng lại dần.", "Nếu vẫn tăng: ngắt sạc ngăn nóng nhất và cách ly."],
+    acts: [["Giảm 6A", (m) => sx("SET_CHARGE_CURRENT", m.n, { current_a: 6 })], ["Bật quạt", (m) => sx("SET_FAN", m.n, { fan_on: true })], ["Còi cấp 1", (m) => sx("SET_BUZZER", m.n, { buzzer_on: true }, "Đã bật còi cấp 1")], ["Ngắt sạc ngăn nóng", (m) => sx("SET_CHARGER", m.n, { charger_on: false })]] },
+  { id: "cell", lvl: 1, tag: "Trung bình", ic: "cpu", title: "Pin lệch cell / SoH thấp", sign: "BMS báo ΔV vượt ngưỡng hoặc SoH dưới mức tối thiểu.", risk: "Pin yếu cấp cho khách sẽ sụt áp, nguy cơ quá nhiệt.",
+    steps: ["Ngắt sạc ngăn, đặt trạng thái Cách ly (không cấp cho khách).", "Thông báo kỹ thuật viên kiểm tra pin tại chỗ.", "Sau khi sửa/cân bằng cell: Sửa & khôi phục ngăn.", "Thay pin dự phòng từ kho nếu pin không phục hồi."],
+    acts: [["Cách ly ngăn", (m) => sx("QUARANTINE_SLOT", m.n)], ["Sửa & khôi phục", (m) => sx("REPAIR_SLOT", m.n)]] },
+  { id: "offline", lvl: 1, tag: "Trung bình", ic: "alert", title: "Trạm mất kết nối mạng", sign: "Không nhận telemetry > 15 giây, cảnh báo STATION_OFFLINE.", risk: "Không giám sát được, nhưng Edge Fail-safe vẫn tự ngắt sạc khi quá nhiệt/khói.",
+    steps: ["Chuyển trạm sang Bảo trì để chặn khách đổi pin.", "Kiểm tra nguồn điện, WiFi/4G, khởi động lại ESP32.", "Khi kết nối lại: kiểm tra log, nhấn Reset báo động."],
+    acts: [["Chuyển bảo trì", (m) => sx("SET_MAINTENANCE", m.n, { active: true })], ["Mở lại hoạt động", (m) => sx("SET_MAINTENANCE", m.n, { active: false })]] },
+  { id: "customer", lvl: 1, tag: "Trung bình", ic: "wallet", title: "Khách gặp lỗi giữa phiên đổi pin", sign: "Ngăn kẹt, trừ tiền nhưng chưa lấy được pin, hoặc pin nhận bị lỗi.", risk: "Mất uy tín, khiếu nại.",
+    steps: ["Mở chốt an toàn ngăn để khách lấy pin (chỉ khi ngăn nguội).", "Cách ly ngăn lỗi sau khi lấy pin.", "Vào Khách hàng & Doanh thu → Cộng/Hoàn tiền cho khách kèm lý do."],
+    acts: [["Mở chốt an toàn ngăn", (m) => sx("UNLOCK_SLOT", m.n, {}, "Đã mở chốt an toàn")], ["Mở trang Hoàn tiền", () => go("customers")]] },
+  { id: "smoke", lvl: 2, tag: "Nặng", ic: "smoke", title: "Phát hiện khói trong tủ", sign: "MQ-2 vượt ngưỡng khói; ít khi kèm nhiệt độ tăng.", risk: "Pin cháy âm ỉ hoặc chập điện — có thể thành cháy thật.",
+    steps: ["Bật quạt hút tối đa, còi cấp 2.", "Master Cut-off: ngắt dòng sạc toàn tủ.", "Chuyển bảo trì để chặn khách, cử người ra hiện trường (giữ khoảng cách).", "Xác định ngăn nguồn khói, cách ly ngăn đó."],
+    acts: [["Bật quạt", (m) => sx("SET_FAN", m.n, { fan_on: true })], ["Còi cấp 2", (m) => sx("SET_BUZZER", m.n, { buzzer_on: true }, "Đã bật còi cấp 2")], ["Master Cut-off", () => cutAll()], ["Chuyển bảo trì", (m) => sx("SET_MAINTENANCE", m.n, { active: true })], ["Cách ly ngăn", (m) => sx("QUARANTINE_SLOT", m.n)]] },
+  { id: "runaway", lvl: 2, tag: "Tồi tệ nhất", ic: "siren", title: "Thermal runaway — cháy lan", sign: "Nhiệt ngăn ≥ ngưỡng nguy hiểm, khói dày, trạm tự chuyển KHẨN CẤP.", risk: "Cháy nổ pin, lan sang các ngăn kế bên, nguy hiểm tính mạng.",
+    steps: ["Edge Fail-safe tự ngắt sạc + bật quạt + xả dập cháy + còi (không cần mạng).", "Admin xác nhận cảnh báo, giữ trạm ở trạng thái KHẨN CẤP (chặn khách).", "TUYỆT ĐỐI KHÔNG mở ngăn đang cháy; sơ tán người xung quanh ≥ 10 m, gọi 114.", "Chỉ mở chốt an toàn khi nhiệt ngăn < 45°C để lấy pin ra khu cách ly.", "Sau sự cố: kiểm tra ngăn kế bên, lập biên bản, rồi mới Reset báo động."],
+    acts: [["Xả dập cháy", (m) => sx("TRIGGER_FIRE_SUPPRESSION", m.n, { active: true }), "btn-danger"], ["Master Cut-off", () => cutAll(), "btn-warn"], ["Cách ly ngăn nóng", (m) => sx("QUARANTINE_SLOT", m.n), "btn-warn"], ["Mở chốt an toàn (khi đã nguội)", (m) => sx("UNLOCK_SLOT", m.n, {}, "Đã mở chốt an toàn — chỉ kỹ thuật viên thao tác")], ["Reset sau sự cố", (m) => sx("RESET_ALARM", m.n)]] },
+];
+const PB_AUTO = {
+  heat: ["Giảm dòng sạc xuống 6A", "Bật quạt tản nhiệt", "Bật còi cấp 1", "Tạo cảnh báo & gửi thông báo cho Admin"],
+  cell: ["Ngắt sạc & cách ly ngăn lỗi (không cấp cho khách)", "Tạo cảnh báo & gửi thông báo cho Admin"],
+  offline: ["Chuyển trạm sang Bảo trì (chặn khách)", "Gửi thông báo tới tất cả khách hàng", "Tạo cảnh báo cho Admin"],
+  customer: ["Mở chốt an toàn ngăn để khách lấy pin", "Tạo cảnh báo & ghi nhật ký", "Gợi ý hoàn tiền cho khách"],
+  smoke: ["Bật quạt hút tối đa + còi cấp 2", "Master Cut-off: ngắt sạc toàn tủ", "Chuyển bảo trì — chặn khách", "Cảnh báo NGHIÊM TRỌNG + thông báo tới khách"],
+  runaway: ["Master Cut-off: ngắt sạc toàn tủ", "Cách ly ngăn đang nóng nhất", "Xả dập cháy + quạt + còi, trạm KHẨN CẤP", "Cảnh báo NGHIÊM TRỌNG + thông báo khẩn tới khách"],
+};
+async function activatePlaybook(id) {
+  const sc = SAFETY_SCENARIOS.find((s) => s.id === id); if (!sc) return;
+  const run = async () => {
+    try {
+      const r = await post(`/api/stations/${curCode()}/playbook`, { playbook: id });
+      await refreshCore(); showPlaybookResult(r);
+    } catch (e) { toast(e.message, "error"); }
+  };
+  if (sc.lvl === 2) confirmDialog(`Kích hoạt kịch bản "${sc.title}"?`, `Hệ thống sẽ tự động ${PB_AUTO[id].slice(0, 3).join("; ").toLowerCase()}… và gửi cảnh báo. Dùng khi sự cố là thật.`, "Kích hoạt ngay", run, true);
+  else run();
+}
+function showPlaybookResult(r) {
+  const sev = r.playbook.severity === "CRITICAL";
+  window.__pbAlertId = r.alert && r.alert.id;
+  openModal(`<div class="modal-center"><div class="success-ic" style="${sev ? "background:linear-gradient(135deg,#fb5d6d,#e11d48);color:#fff" : ""}">${icon(sev ? "siren" : "check")}</div>
+    <h3>Đã kích hoạt: ${esc(r.playbook.title)}</h3><p class="muted small">${esc(curCode())} · Ngăn #${r.slot_number} · ${sev ? "Mức NGHIÊM TRỌNG" : "Mức CẢNH BÁO"}</p></div>
+    <div class="pb-sec"><b>✅ Đã tự động cài đặt</b><ul>${r.steps_done.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>
+    <div class="pb-sec"><b>🔔 Đã báo động &amp; gửi thông báo</b><ul><li>Cảnh báo #${r.alert ? r.alert.id : "-"} (${esc(r.alert ? r.alert.severity : "")}) đã ghi vào Trung tâm cảnh báo &amp; Nhật ký</li>
+      <li>${r.notice_sent ? `Thông báo đã gửi tới khách hàng: “${esc(r.notice_sent.title)}”` : "Không cần thông báo khách hàng cho kịch bản này"}</li></ul></div>
+    <div class="pb-sec warn"><b>📋 Hướng giải quyết tiếp theo</b><ol>${r.resolution.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>
+    ${incidentChoice(r)}<div class="row-between" style="margin-top:14px"><button class="btn btn-ghost" style="flex:1" onclick="closeModal()">Đóng</button>
+      <button class="btn btn-primary" style="flex:1" onclick="resolvePlaybookAlert()">Đánh dấu đã xử lý</button></div>`);
+}
+async function resolvePlaybookAlert() {
+  try { if (window.__pbAlertId) await post(`/api/alerts/${window.__pbAlertId}/resolve`); closeModal(); toast("Đã đánh dấu sự cố đã xử lý", "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); }
+}
+/* ---------- Trung tâm xử lý sự cố: tự xử lý từng bước hoặc bật Tự động giải quyết ---------- */
+function incidentChoice(r) {
+  const inc = r.incident; if (!inc) return "";
+  return `<div class="pb-choice"><b>Chọn cách giải quyết (${inc.steps.length} bước)</b>
+    <div class="row-between" style="margin-top:10px;gap:8px"><button class="btn btn-ghost" style="flex:1" onclick="closeModal();document.getElementById('incidentPanel')&&document.getElementById('incidentPanel').scrollIntoView({behavior:'smooth',block:'start'})">👆 Tự xử lý từng bước</button>
+      <button class="btn btn-primary" style="flex:1" onclick="closeModal();toggleIncAuto(${inc.id}, true)">⚡ Tự động giải quyết</button></div>
+    <div class="small muted" style="margin-top:8px">Trạng thái hiện tại: Tự động giải quyết <b>${inc.auto_mode ? "ĐANG BẬT" : "TẮT"}</b> — có thể bật/tắt bất cứ lúc nào trong Trung tâm xử lý sự cố.</div></div>`;
+}
+function incidentCard(inc) {
+  const total = inc.steps.length, done = inc.steps.filter((s) => s.done).length, pct = Math.round((done / total) * 100);
+  const sevCls = inc.severity === "CRITICAL" ? "b-red" : "b-warn";
+  const steps = inc.steps.map((s, i) => {
+    const kindTxt = s.kind === "system" ? "Hệ thống làm" : s.kind === "wait" ? "Chờ điều kiện" : "Cần người làm";
+    const btn = s.done ? "" : `<button class="btn btn-sm ${s.kind === "system" ? "btn-primary" : "btn-ghost"}" onclick="runIncStep(${inc.id},${i})">${s.kind === "system" ? "Thực hiện" : s.kind === "wait" ? "Kiểm tra" : "Đã làm xong"}</button>`;
+    const nextIdx = inc.steps.findIndex((x) => !x.done);
+    return `<div class="inc-step ${s.done ? "done" : i === nextIdx ? "next" : ""}"><span class="is-dot">${s.done ? icon("check") : i + 1}</span>
+      <div class="is-main"><b>${esc(s.label)}</b><div class="small muted">${kindTxt}${s.done ? ` · xong ${fmtTime(s.done_at)} bởi ${esc(s.done_by || "")}` : ""}</div>
+        ${s.waiting && !s.done ? `<div class="is-wait">⏳ ${esc(s.waiting)}</div>` : ""}${s.note ? `<div class="is-wait" style="color:var(--muted)">${esc(s.note)}</div>` : ""}</div>${btn}</div>`;
+  }).join("");
+  return `<div class="inc-card ${inc.status === "RESOLVED" ? "closed" : ""}"><div class="inc-head"><div><b>${esc(inc.title)}</b><div class="small muted">${esc(inc.station_code)} · Ngăn #${inc.slot_number || "-"} · bắt đầu ${fmtTime(inc.created_at)}</div></div>
+      <span class="badge ${sevCls}">${inc.severity === "CRITICAL" ? "NGHIÊM TRỌNG" : "CẢNH BÁO"}</span></div>
+    <div class="inc-progress"><div class="tier-bar" style="background:var(--surface-3);margin:0"><i style="width:${pct}%;background:var(--grad);box-shadow:none"></i></div><span>${done}/${total} bước</span></div>
+    ${inc.status === "OPEN" ? `<div class="auto-switch"><span><b>${icon("bolt")} Tự động giải quyết</b><small>${inc.auto_mode ? "Đang bật — hệ thống tự chạy từng bước (3 giây/bước), chờ điều kiện an toàn khi cần" : "Đang tắt — bạn tự xử lý từng bước bên dưới"}</small></span>
+      <label class="switch"><input type="checkbox" ${inc.auto_mode ? "checked" : ""} onchange="toggleIncAuto(${inc.id}, this.checked)"><span class="track"></span></label></div>` : `<div class="small" style="color:var(--primary);font-weight:700">✔ Đã giải quyết ${fmtTime(inc.resolved_at)}</div>`}
+    <div class="inc-steps">${steps}</div>
+    ${inc.status === "OPEN" ? `<div class="rc-actions" style="margin-top:12px"><button class="btn btn-sm btn-ghost" onclick="closeIncident(${inc.id})">Đóng sự cố (bỏ qua các bước còn lại)</button></div>` : ""}
+    ${inc.log && inc.log.length ? `<details class="inc-log"><summary>Nhật ký xử lý (${inc.log.length})</summary>${inc.log.slice().reverse().map((l) => `<div><span>${fmtTime(l.ts)}</span> ${esc(l.msg)}</div>`).join("")}</details>` : ""}</div>`;
+}
+function incidentPanel() {
+  const open = state.incidents.filter((i) => i.status === "OPEN"), recent = state.incidents.filter((i) => i.status === "RESOLVED").slice(0, 2);
+  return `<div class="card" id="incidentPanel"><div class="card-head"><div><h3>Trung tâm xử lý sự cố</h3><div class="sub">${open.length} sự cố đang xử lý · tự xử lý từng bước hoặc bật Tự động giải quyết</div></div>
+    <div class="auto-switch"><span><b>${icon("bolt")} Tự động giải quyết mặc định</b><small>${state.autoDefault ? "Bật: sự cố mới tự động được xử lý" : "Tắt: sự cố mới chờ bạn xử lý"}</small></span>
+      <label class="switch"><input type="checkbox" ${state.autoDefault ? "checked" : ""} onchange="setAutoDefault(this.checked)"><span class="track"></span></label></div></div>
+    ${open.length ? `<div class="inc-grid">${open.map(incidentCard).join("")}</div>` : `<div class="empty">${icon("shield", "ic")}<br>Không có sự cố nào đang xử lý. Kích hoạt một kịch bản bên dưới để thử.</div>`}
+    ${recent.length ? `<div class="small muted" style="margin:14px 0 8px">Đã giải quyết gần đây</div><div class="inc-grid">${recent.map(incidentCard).join("")}</div>` : ""}</div>`;
+}
+async function runIncStep(id, i) { try { await post(`/api/incidents/${id}/steps/${i}/run`); toast("Đã hoàn thành bước", "success"); await refreshCore(); } catch (e) { toast(e.message, e.code === "CONDITION_NOT_MET" ? "warn" : "error", 5000); } }
+async function toggleIncAuto(id, on) { try { await post(`/api/incidents/${id}/auto`, { enabled: !!on }); toast(on ? "Đã bật Tự động giải quyết cho sự cố" : "Đã tắt Tự động — bạn tự xử lý", "info"); await refreshCore(); } catch (e) { toast(e.message, "error"); } }
+async function setAutoDefault(on) { try { await apiFetch("/api/settings", { method: "PUT", body: JSON.stringify({ auto_resolve_default: !!on }) }); state.autoDefault = !!on; toast(on ? "Bật: sự cố mới sẽ tự động giải quyết" : "Tắt: sự cố mới chờ bạn xử lý", "info"); await refreshCore(); } catch (e) { toast(e.message, "error"); } }
+function closeIncident(id) { confirmDialog("Đóng sự cố?", "Các bước chưa làm sẽ bị bỏ qua và cảnh báo liên quan được đánh dấu đã xử lý.", "Đóng sự cố", async () => { try { await post(`/api/incidents/${id}/close`); await refreshCore(); } catch (e) { toast(e.message, "error"); } }); }
+async function scnAct(id, i) {
+  const sc = SAFETY_SCENARIOS.find((s) => s.id === id), st = stationOf(curCode()); if (!sc || !st) return;
+  const m = stationMetrics(st); m.n = m.hot ? m.hot.slot_number : 1;
+  await sc.acts[i][1](m);
+}
+function safetyConsole() {
+  const st = stationOf(curCode()) || state.stations[0]; if (!st) return "";
+  if (!state.adminStation) state.adminStation = st.station_code;
+  const m = stationMetrics(st), r = m.rule;
+  const tw = r.max_temp_warn || 48, tc = r.max_temp_crit || 60, hotT = m.hot ? m.hot.slot_temp_c : m.cab;
+  const rows = [
+    zoneRow({ label: "Nhiệt độ tủ", ic: "thermo", value: m.cab, unit: "°C", min: 15, max: Math.max(80, tc + 15), warn: tw, crit: tc, dir: "high" }),
+    zoneRow({ label: `Nhiệt độ ngăn nóng nhất${m.hot ? " (#" + m.hot.slot_number + ")" : ""}`, ic: "thermo", value: hotT, unit: "°C", min: 15, max: Math.max(80, tc + 15), warn: tw, crit: tc, dir: "high" }),
+    zoneRow({ label: "Nồng độ khói MQ-2", ic: "smoke", value: m.smoke, unit: " ppm", min: 0, max: Math.max(600, (r.max_smoke_crit || 380) + 150), warn: r.max_smoke_warn || 200, crit: r.max_smoke_crit || 380, dir: "high", dec: 0 }),
+    zoneRow({ label: `Lệch áp cell lớn nhất${m.wide ? " (#" + m.wide.slot_number + ")" : ""}`, ic: "cpu", value: m.wide ? m.wide.cell_delta_mv : 0, unit: " mV", min: 0, max: (r.max_cell_delta_mv || 120) * 1.8, warn: Math.round((r.max_cell_delta_mv || 120) * 0.6), crit: r.max_cell_delta_mv || 120, dir: "high", dec: 0 }),
+    zoneRow({ label: `Sức khỏe pin SoH thấp nhất${m.lowSoh ? " (#" + m.lowSoh.slot_number + ")" : ""}`, ic: "battery", value: m.lowSoh ? m.lowSoh.soh : 100, unit: "%", min: 50, max: 100, warn: (r.min_soh_healthy || 75) + 8, crit: r.min_soh_healthy || 75, dir: "low", dec: 0 }),
+    zoneRow({ label: "Dòng điện cấp sạc (cài đặt)", ic: "bolt", value: m.curA, unit: " A", min: 0, max: 30, warn: 16, crit: 22, dir: "high", note: `Đang sạc ${m.charging}/6 ngăn · Đề xuất theo nhiệt độ hiện tại: <b>${recCurrent(m)} A</b>${recCurrent(m) === 0 ? " (ngắt sạc)" : ""}` }),
+  ];
+  const lv = rows.map((h) => (h.includes("lvl2") ? 2 : h.includes("lvl1") ? 1 : 0));
+  const overall = Math.max(0, ...lv, st.status === "EMERGENCY" ? 2 : 0);
+  const recs = buildRecs(m); window.__recs = recs;
+  const heroTxt = ["Mọi chỉ số nằm trong vùng an toàn. Hệ thống đang giám sát liên tục.", "Có chỉ số tiến gần/vượt ngưỡng cảnh báo — nên can thiệp sớm theo đề xuất bên dưới.", "Có chỉ số ở mức NGUY HIỂM — xử lý ngay, ưu tiên ngắt dòng và cách ly."][overall];
+  const counts = [0, 1, 2].map((k) => lv.filter((x) => x === k).length);
+  return `<div class="stack">
+    <div class="level-hero L${overall}"><div class="lh-ring">${icon(overall === 0 ? "shield" : overall === 1 ? "alert" : "siren")}</div>
+      <div class="lh-main"><div class="lh-top"><span class="lh-tag">MỨC AN TOÀN TRẠM</span><div class="filter-chips">${state.stations.map((s) => `<span class="chip ${s.station_code === st.station_code ? "active" : ""}" onclick="pickStation('${s.station_code}')">${esc(s.station_code)}</span>`).join("")}</div></div>
+        <div class="lh-title">${LVL_NAME[overall]}</div><div class="lh-sub">${heroTxt}</div>
+        <div class="lh-counts"><span class="badge b-green">${counts[0]} an toàn</span><span class="badge b-warn">${counts[1]} cảnh báo</span><span class="badge b-red">${counts[2]} nguy hiểm</span><span class="badge b-gray">Trạng thái: ${esc(VN[st.status] || st.status)}</span></div></div>
+      <button class="btn btn-primary btn-lg" onclick="applyAllRecs()" ${overall === 0 ? "disabled" : ""}>${icon("bolt")} Áp dụng đề xuất tự động</button></div>
+    ${incidentPanel()}
+    ${noticeComposer()}
+    <div class="analytics" style="grid-template-columns:1.5fr 1fr">
+      <div class="card"><div class="card-head"><h3>Ma trận an toàn — ngưỡng &amp; thực tế</h3><span class="sub">${esc(st.station_code)} · cập nhật realtime</span></div>${rows.join("")}</div>
+      <div class="card"><div class="card-head"><h3>Đề xuất xử lý</h3><span class="sub">${recs.length} đề xuất</span></div>
+        ${recs.length ? recs.map((x, i) => `<div class="rec-card S${x.sev}"><div class="rc-head"><span class="rc-ic">${icon(x.ic)}</span><b>${x.title}</b></div><p>${x.why}</p>
+          <div class="rc-actions"><button class="btn btn-sm ${x.auto.cls}" onclick="recAct(${i},'auto')">${icon("bolt")} ${x.auto.label}</button></div>
+          ${x.fallback.length ? `<div class="rc-fb"><span>Nếu không tự điều chỉnh được:</span>${x.fallback.map((f, j) => `<button class="btn btn-sm ${f.cls}" onclick="recAct(${i},${j})">${f.label}</button>`).join("")}</div>` : ""}</div>`).join("")
+          : `<div class="empty">${icon("shield", "ic")}<br>Không có đề xuất — mọi thứ đang ổn định</div>`}
+        <div class="rec-tools"><button class="btn btn-sm btn-ghost" onclick="cutAll()">${icon("bolt")} Master Cut-off</button><button class="btn btn-sm btn-ghost" onclick="sx('SET_BUZZER',1,{buzzer_on:false},'Đã tắt còi')">${icon("bell")} Tắt còi</button></div></div></div>
+    <div class="card"><div class="card-head"><div><h3>Kịch bản sự cố &amp; cách giải quyết</h3><div class="sub">Từ mức trung bình đến tồi tệ nhất · bấm nút để thực thi trên trạm đang chọn (${esc(st.station_code)})</div></div>
+      <a class="btn btn-sm btn-ghost" href="http://${location.hostname}:8081" target="_blank">Thử tạo sự cố trên bàn phần cứng ↗</a></div>
+      <div class="scn-grid">${SAFETY_SCENARIOS.map((sc) => `<div class="scn-card L${sc.lvl} ${sc.id === "runaway" ? "worst" : ""}"><div class="scn-head"><span class="rc-ic">${icon(sc.ic)}</span><div><b>${sc.title}</b><div class="small muted">${sc.sign}</div></div><span class="badge ${sc.id === "runaway" ? "b-red" : sc.lvl === 2 ? "b-warn" : "b-blue"}">${sc.tag}</span></div>
+        <div class="scn-risk">⚠ ${sc.risk}</div><ol>${sc.steps.map((s) => `<li>${s}</li>`).join("")}</ol>
+        <div class="auto-box"><div class="ab-title">${icon("bolt")} Bấm 1 phát sẽ tự động:</div><ul>${(PB_AUTO[sc.id] || []).map((s) => `<li>${s}</li>`).join("")}</ul>
+          <button class="btn btn-block ${sc.lvl === 2 ? "btn-danger" : "btn-primary"}" onclick="activatePlaybook('${sc.id}')">${icon("siren")} Kích hoạt kịch bản</button></div>
+        <div class="small muted" style="margin-bottom:6px">Hoặc thao tác lẻ từng bước:</div>
+        <div class="rc-actions">${sc.acts.map((a, i) => `<button class="btn btn-sm ${a[2] || "btn-ghost"}" onclick="scnAct('${sc.id}',${i})">${a[0]}</button>`).join("")}</div></div>`).join("")}</div></div></div>`;
+}
+
+function adminSection() {
+  const code = state.adminStation || state.selectedStation, st = stationOf(code), r = (st && st.safety_rule) || {};
+  const opts = state.stations.map((s) => `<option value="${s.station_code}" ${s.station_code === code ? "selected" : ""}>${esc(s.station_code)}</option>`).join("");
+  const curA = state.chargeSliderVal != null ? state.chargeSliderVal : Number((st && st.max_charge_current_a) || 14.0);
+  const isMaint = st && st.status === "MAINTENANCE";
+  const buzzerOn = !!(st && st.buzzer_on);
+  const fanOn = !!(st && st.fan_on);
+  const field = (id, label, val, step) => `<label class="field"><span>${label}</span><input class="input" id="${id}" type="number" step="${step}" value="${val ?? ""}"></label>`;
+
+  return `<div class="grid-2"><div class="card"><div class="card-head"><h3>Điều khiển Thiết bị, Dòng sạc &amp; Sửa chữa</h3>${st ? badge(st.status) : ""}</div>
+    <div class="ctl-grid" style="margin-bottom:12px">
+      <select class="select" id="adStation" onchange="state.adminStation=this.value;state.chargeSliderVal=null;renderPage()">${opts}</select>
+      <select class="select" id="adSlot">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">Ngăn #${n}</option>`).join("")}</select>
+    </div>
+    ${st ? `<div class="actuator-strip">
+      <span class="badge b-blue">Dòng sạc: <b>${Number(st.max_charge_current_a || 14).toFixed(1)}A</b></span>
+      <span class="badge ${buzzerOn ? "b-red" : "b-gray"}">Còi tủ: ${buzzerOn ? "ĐANG KÊU" : "Tắt"}</span>
+      <span class="badge ${fanOn ? "b-blue" : "b-gray"}">Quạt: ${fanOn ? "BẬT" : "Tắt"}</span>
+      <span class="badge ${st.fire_suppression_on ? "b-red" : "b-gray"}">Dập cháy: ${st.fire_suppression_on ? "XẢ" : "Sẵn sàng"}</span>
+    </div>` : ""}
+    <div class="slider-box">
+      <div class="row-between"><b style="font-size:13.5px">${icon("bolt")} Điều chỉnh dòng điện cấp sạc (A)</b><b id="curAmpLabel" style="color:var(--primary);font-size:16px">${curA.toFixed(1)} A</b></div>
+      <input type="range" id="chargeRange" min="2" max="25" step="0.5" value="${curA}" oninput="state.chargeSliderVal=parseFloat(this.value);$('curAmpLabel').textContent=state.chargeSliderVal.toFixed(1)+' A'">
+      <div class="row-between" style="flex-wrap:wrap;gap:8px">
+        <div class="preset-row">${[[5, "5A Chậm"], [10, "10A Tiêu chuẩn"], [14, "14A Mặc định"], [20, "20A Nhanh"]].map(([v, l]) => `<button type="button" class="preset-btn ${Math.abs(curA - v) < 0.1 ? "active" : ""}" onclick="setAmpPreset(${v})">${l}</button>`).join("")}</div>
+        <button class="btn btn-sm btn-primary" onclick="applyChargeCurrent()">Áp dụng dòng sạc</button>
+      </div>
+    </div>
+    <div class="ctl-grid">
+      <button class="btn ${buzzerOn ? "btn-ghost" : "btn-warn"}" onclick="adminCtl('SET_BUZZER',{buzzer_on:${!buzzerOn}})">${icon("bell")} ${buzzerOn ? "Tắt còi báo tủ" : "Bật còi báo tủ"}</button>
+      <button class="btn btn-ghost" onclick="adminCtl('SET_FAN',{fan_on:${!fanOn}})">${icon("fan")} ${fanOn ? "Tắt quạt tủ" : "Bật quạt tủ"}</button>
+      <button class="btn btn-ghost" onclick="adminCtl('UNLOCK_SLOT')">Mở khóa solenoid</button>
+      <button class="btn btn-ghost" onclick="adminCtl('LOCK_SLOT')">Đóng khóa solenoid</button>
+      <button class="btn btn-soft" onclick="adminCtl('SET_CHARGER',{charger_on:true})">Bật sạc ngăn</button>
+      <button class="btn btn-warn" onclick="adminCtl('SET_CHARGER',{charger_on:false})">Ngắt sạc ngăn</button>
+      <button class="btn btn-primary" onclick="adminCtl('REPAIR_SLOT')">${icon("check")} Sửa &amp; Khôi phục ngăn</button>
+      <button class="btn btn-ghost" onclick="adminCtl('QUARANTINE_SLOT')">Cách ly ngăn lỗi</button>
+      <button class="btn ${isMaint ? "btn-soft" : "btn-warn"}" onclick="adminCtl('SET_MAINTENANCE',{active:${!isMaint}})">${isMaint ? "Mở lại hoạt động trạm" : "Chuyển trạm sang Bảo trì"}</button>
+      <button class="btn btn-danger" onclick="adminConfirm('TRIGGER_FIRE_SUPPRESSION',{active:true})">Xả dập cháy</button>
+      <button class="btn btn-primary" style="grid-column:span 2" onclick="adminCtl('RESET_ALARM')">Reset báo động &amp; Khôi phục toàn trạm</button>
+    </div></div>
+    <div class="card"><div class="card-head"><h3>Ngưỡng an toàn &amp; đơn giá — ${esc(code)}</h3></div><form onsubmit="saveRules(event)"><div class="rules-grid">
+      ${field("rTW", "Nhiệt cảnh báo (°C)", r.max_temp_warn, 0.5)}${field("rTC", "Nhiệt khẩn cấp (°C)", r.max_temp_crit, 0.5)}${field("rSW", "Khói cảnh báo (ppm)", r.max_smoke_warn, 5)}${field("rSC", "Khói khẩn cấp (ppm)", r.max_smoke_crit, 5)}
+      ${field("rSoh", "SoH tối thiểu (%)", r.min_soh_healthy, 1)}${field("rDv", "Lệch cell tối đa (mV)", r.max_cell_delta_mv, 5)}${field("rFee", "Phí mở tủ (VND)", r.swap_base_fee_vnd, 500)}${field("rKwh", "Giá điện (VND/kWh)", r.price_per_kwh_vnd, 500)}</div>
+      <button class="btn btn-primary btn-block">Lưu cấu hình ngưỡng</button></form></div></div>
+    <div class="card"><div class="card-head"><h3>Nhật ký kiểm vết (Audit Log)</h3><span class="sub">${state.auditLogs.length} bản ghi gần nhất</span></div><div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead><tbody>
+    ${state.auditLogs.map((l) => `<tr><td>${fmtTime(l.created_at)}</td><td>${esc(l.actor_username)}</td><td><b>${esc(l.action)}</b></td><td>${esc(l.target_type)}:${esc(l.target_id)}</td><td style="max-width:340px;white-space:normal;word-break:break-word"><code class="small">${esc(JSON.stringify(l.detail))}</code></td></tr>`).join("")}</tbody></table></div></div>`;
+}
+function setAmpPreset(v) {
+  state.chargeSliderVal = v;
+  if ($("chargeRange")) $("chargeRange").value = v;
+  if ($("curAmpLabel")) $("curAmpLabel").textContent = v.toFixed(1) + " A";
+}
+async function applyChargeCurrent() {
+  const amp = state.chargeSliderVal != null ? state.chargeSliderVal : parseFloat($("chargeRange").value);
+  await adminCtl("SET_CHARGE_CURRENT", { current_a: amp });
+  state.chargeSliderVal = null;
+}
+async function repairSlot(stationCode, slotNumber) {
+  try {
+    await post(`/api/stations/${stationCode}/control`, { action: "REPAIR_SLOT", slot_number: Number(slotNumber) });
+    toast(`Đã sửa chữa và khôi phục Ngăn #${slotNumber} (${stationCode})`, "success");
+    await refreshCore();
+  } catch (e) { toast(e.message, "error"); }
+}
+async function alertAct(id, act) { try { await post(`/api/alerts/${id}/${act}`); await refreshCore(); } catch (e) { toast(e.message, "error"); } }
+async function adminCtl(action, extra = {}) {
+  try { await post(`/api/stations/${$("adStation").value}/control`, { action, slot_number: parseInt($("adSlot").value, 10), ...extra }); toast(`Đã thực thi lệnh ${action}`, "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); }
+}
+function adminConfirm(action, extra) { confirmDialog("Xả hệ thống dập cháy?", "Thao tác này đặt trạm vào chế độ KHẨN CẤP và dừng mọi phiên đổi pin.", "Xác nhận xả", () => adminCtl(action, extra), true); }
+async function saveRules(ev) {
+  ev.preventDefault();
+  const n = (id) => parseFloat($(id).value);
+  try { await apiFetch(`/api/rules/${state.adminStation || state.selectedStation}`, { method: "PUT", body: JSON.stringify({ max_temp_warn: n("rTW"), max_temp_crit: n("rTC"), max_smoke_warn: n("rSW"), max_smoke_crit: n("rSC"), min_soh_healthy: n("rSoh"), max_cell_delta_mv: n("rDv"), swap_base_fee_vnd: Math.round(n("rFee")), price_per_kwh_vnd: Math.round(n("rKwh")) }) }); toast("Đã lưu cấu hình", "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); }
+}
+
+/* ---------------------------- KHÁCH HÀNG & DOANH THU (ADMIN) ---------------------------- */
+const customersBase = () => {
+  if (!isAdmin()) return `<div class="empty">Khu vực chỉ dành cho tài khoản quản trị.</div>`;
+  const ov = state.adminOverview || {}, riders = ov.riders || [];
+  return `<div class="stack">
+    <div class="kpis">
+      <div class="kpi"><span>Tổng doanh thu</span><b style="color:var(--primary)">${cnt("rev", ov.total_revenue_vnd || 0, { vnd: true })}</b></div>
+      <div class="kpi"><span>Lượt đổi hoàn tất</span><b>${cnt("swaps", ov.completed_swaps || 0)}</b></div>
+      <div class="kpi"><span>Tổng điện năng bán</span><b>${cnt("kwh", ov.total_kwh || 0, { dec: 2, suffix: " kWh" })}</b></div>
+      <div class="kpi"><span>Tổng khách hàng</span><b>${cnt("riders", riders.length)}</b></div>
+    </div>
+    <div class="card"><div class="card-head"><h3>Danh sách Khách hàng &amp; Hỗ trợ Ví</h3><span class="sub">${riders.length} tài khoản RIDER</span><button class="btn btn-sm btn-ghost" onclick="exportUsersCsv()">${icon("download")} Xuất CSV dữ liệu người dùng</button></div>
+      <div class="table-wrap"><table class="compact"><thead><tr><th>Khách hàng</th><th>SĐT / Gmail</th><th>Biển số</th><th>RFID</th><th>Pin trên xe</th><th>Lượt đổi</th><th>Tổng chi</th><th>Số dư ví</th><th>Thao tác</th></tr></thead><tbody>
+      ${riders.map((r) => `<tr>
+        <td><b>${esc(r.full_name)}</b><br><span class="small muted">${esc(r.username)}</span></td>
+        <td>${esc(r.phone || "—")}<br><span class="small muted">${esc(r.email || "")}</span></td>
+        <td>${esc(r.vehicle_plate || "—")}</td>
+        <td><code>${esc(r.rfid_uid || "—")}</code></td>
+        <td>${r.active_battery_uid ? `<b>${esc(r.active_battery_uid)}</b> (${Number(r.active_battery_soc || 0).toFixed(0)}%)` : '<span class="muted">Không có</span>'}</td>
+        <td>${r.completed_swaps}</td>
+        <td>${fmtVnd(r.total_spent_vnd)}</td>
+        <td><b style="color:var(--primary)">${fmtVnd(r.wallet_balance_vnd)}</b></td>
+        <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id}, '${esc(r.full_name)}')">+ Cộng / Hoàn tiền</button></td>
+      </tr>`).join("")}
+      </tbody></table></div></div>
+  </div>`;
+};
+function downloadCsv(name, rows) {
+  const csv = "\ufeff" + rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = name; a.click();
+  toast(`Đã xuất ${name}`, "success");
+}
+function exportUsersCsv() {
+  const riders = (state.adminOverview && state.adminOverview.riders) || [];
+  downloadCsv("smartswapev_nguoi_dung.csv", [["ID", "Họ tên", "SDT", "Gmail", "Biển số", "RFID", "Loại", "Ngày tạo", "Số lượt đổi", "Tổng chi (VND)", "Số dư ví (VND)"],
+    ...riders.map((r) => [r.id, r.full_name, r.phone, r.email, r.vehicle_plate, r.rfid_uid, /@demo\.local$/.test(r.email || "") ? "Khách dùng thử" : "Đăng ký/Demo", r.created_at, r.completed_swaps, r.total_spent_vnd, r.wallet_balance_vnd])]);
+}
+function exportFeedbackCsv() {
+  downloadCsv("smartswapev_gop_y.csv", [["Thời gian", "Người dùng", "SDT", "Gmail", "Số sao", "Chủ đề", "Nội dung"],
+    ...state.feedback.map((f) => [f.created_at, f.full_name, f.phone, f.email, f.rating, f.category, f.comment])]);
+}
+function stars(n) { return "★".repeat(n) + "☆".repeat(5 - n); }
+function feedbackAdmin() {
+  const sm = state.feedbackSummary || {}, fb = state.feedback || [];
+  return `<div class="card"><div class="card-head"><div><h3>Góp ý & đánh giá từ người dùng thử</h3><div class="sub">${sm.count || 0} đánh giá · trung bình <b style="color:var(--warn)">${(sm.avg || 0).toFixed(2)} ★</b></div></div>
+    <button class="btn btn-sm btn-ghost" onclick="exportFeedbackCsv()">${icon("download")} Xuất CSV góp ý</button></div>
+    ${fb.length ? `<div class="table-wrap"><table class="compact"><thead><tr><th>Thời gian</th><th>Người dùng</th><th>Đánh giá</th><th>Chủ đề</th><th>Nội dung</th></tr></thead><tbody>${fb.map((f) => `<tr><td>${fmtTime(f.created_at)}</td><td><b>${esc(f.full_name)}</b><br><span class="small muted">${esc(f.phone || "")}</span></td><td style="color:var(--warn);white-space:nowrap">${stars(f.rating)}</td><td>${esc(f.category)}</td><td>${esc(f.comment || "—")}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">${icon("star", "ic")}<br>Chưa có góp ý nào. Gửi link cho người dùng thử để thu thập đánh giá.</div>`}</div>`;
+}
+PAGES.customers = () => `<div class="stack">${customersBase()}${feedbackAdmin()}</div>`;
+
+PAGES.feedback = () => {
+  if (isAdmin()) return feedbackAdmin();
+  const cats = [["general", "Chung"], ["ui", "Giao diện"], ["swap", "Đổi pin"], ["wallet", "Ví & thanh toán"], ["bug", "Báo lỗi"]];
+  return `<div class="grid-2"><div class="card"><div class="card-head"><div><h3>Đánh giá ứng dụng</h3><div class="sub">Bạn thấy SmartSwapEV thế nào? Góp ý của bạn giúp nhóm cải thiện.</div></div></div>
+    <div class="stars" id="fbStars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${state.fbRating >= n ? "on" : ""}" onclick="setFbRating(${n})">★</button>`).join("")}</div>
+    <label class="field" style="margin-top:14px"><span>Chủ đề</span><select class="select" id="fbCat">${cats.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+    <label class="field"><span>Nội dung góp ý</span><textarea class="input" id="fbText" rows="5" placeholder="Ví dụ: Giao diện đẹp, nhưng màn hình đổi pin nên có hướng dẫn rõ hơn…"></textarea></label>
+    <button class="btn btn-primary btn-block btn-lg" onclick="submitFeedback()">${icon("star")} Gửi đánh giá</button>
+    <p class="small muted" style="margin:10px 0 0">Đánh giá kèm tên/SDT tài khoản của bạn sẽ được nhóm phát triển đọc để đánh giá đồ án.</p></div>
+    <div class="card"><h3 style="margin-bottom:10px">Bạn có thể thử gì?</h3><ol class="small" style="line-height:1.9;color:var(--text-2);padding-left:18px;margin:0">
+      <li>Tìm trạm gần nhất → <b>Đổi pin</b> → tạo mã QR → bấm “Quét & bắt đầu”.</li><li>Làm theo 5 bước: giả lập đặt pin cũ → lấy pin đầy → thanh toán tự động.</li>
+      <li>Nạp ví (mô phỏng), xem lịch sử, biểu đồ chi tiêu, tác động xanh.</li><li>Bật/tắt đăng nhập vân tay, đổi giao diện sáng/tối, xem dạng điện thoại.</li></ol></div></div>`;
+};
+function setFbRating(n) { state.fbRating = n; document.querySelectorAll("#fbStars button").forEach((b, i) => b.classList.toggle("on", i < n)); }
+async function submitFeedback() {
+  try {
+    await post("/api/feedback", { rating: state.fbRating, category: $("fbCat").value, comment: $("fbText").value });
+    state.fbRating = 0; toast("Cảm ơn bạn đã góp ý! 💚", "success"); $("fbText").value = ""; renderPage();
+  } catch (e) { toast(e.message, "error"); }
+}
+
+function openAdminCredit(userId, fullName) {
+  openModal(`<h3>Cộng / Hoàn tiền ví</h3><p class="muted small" style="margin-bottom:14px">Khách hàng: <b>${esc(fullName)}</b></p>
+    <label class="field"><span>Số tiền cộng (VND)</span><div class="input-wrap"><input id="acAmt" type="number" min="1000" step="1000" value="50000"></div></label>
+    <label class="field"><span>Lý do</span><div class="input-wrap"><input id="acReason" placeholder="VD: Hoàn tiền sự cố ngăn tủ / Khuyến mãi"></div></label>
+    <div class="row-between"><button class="btn btn-ghost" style="flex:1" onclick="closeModal()">Hủy</button>
+    <button class="btn btn-primary" style="flex:1" onclick="doAdminCredit(${userId})">Xác nhận cộng tiền</button></div>`);
+}
+async function doAdminCredit(userId) {
+  try {
+    const amt = parseInt($("acAmt").value, 10);
+    const reason = $("acReason").value.trim();
+    const res = await post(`/api/admin/users/${userId}/credit`, { amount_vnd: amt, reason });
+    closeModal();
+    toast(`Đã cộng ${fmtVnd(amt)}. Số dư mới: ${fmtVnd(res.wallet_balance_vnd)}`, "success");
+    await refreshCore();
+  } catch (e) { toast(e.message, "error"); }
+}
+
+/* ---------------------------- TÀI KHOẢN ---------------------------- */
+PAGES.profile = () => {
+  const u = state.user, bio = getBio(), st = state.stats || {};
+  const row = (ic, color, title, sub, end) => `<div class="setting-row"><div class="sr-ic ${color}">${icon(ic)}</div><div class="sr-main"><b>${title}</b><span>${sub}</span></div>${end}</div>`;
+  return `<div class="grid-2"><div class="stack">
+    <div class="card"><div class="profile-head"><div class="avatar lg">${esc(initials(u.full_name))}</div><div><h2>${esc(u.full_name)}</h2><div class="sub">${esc(u.email || "Chưa có Gmail")} · ${esc(u.phone || "")}</div>
+      <div style="display:flex;gap:6px;margin-top:8px"><span class="badge ${isAdmin() ? "b-violet" : "b-green"}">${isAdmin() ? "Quản trị viên NOC" : "Khách hàng"}</span>${isAdmin() ? "" : `<span class="badge b-warn">${icon("star")} ${esc(st.tier || "Đồng")}</span>`}</div></div></div>
+      <div class="metric-list mt" style="grid-template-columns:repeat(3,1fr)"><div class="metric"><span>Lượt đổi</span><b>${st.total_swaps || 0}</b></div><div class="metric"><span>Điểm</span><b>${st.points || 0}</b></div><div class="metric"><span>Thẻ RFID</span><b style="font-size:12px">${esc(u.rfid_uid || "—")}</b></div></div></div>
+    <div class="card"><div class="card-head"><h3>Thông tin cá nhân</h3></div><form onsubmit="saveProfile(event)">
+      <label class="field"><span>Họ và tên</span><div class="input-wrap"><input id="pfName" value="${esc(u.full_name)}" required></div></label>
+      <div class="grid-2" style="gap:12px"><label class="field"><span>Số điện thoại</span><div class="input-wrap"><input id="pfPhone" value="${esc(u.phone || "")}"></div></label><label class="field"><span>Biển số xe</span><div class="input-wrap"><input id="pfPlate" value="${esc(u.vehicle_plate || "")}"></div></label></div>
+      <label class="field"><span>Gmail / Email</span><div class="input-wrap"><input id="pfEmail" type="email" value="${esc(u.email || "")}"></div></label>
+      <button class="btn btn-primary btn-block">Lưu thay đổi</button></form></div></div>
+    <div class="stack"><div class="card"><div class="card-head"><h3>Bảo mật &amp; Đăng nhập</h3></div>
+      ${row("finger", "b-blue", "Đăng nhập bằng vân tay / Touch ID", bio ? `Đang bật trên thiết bị này · ${bioLabel()}` : "Đang tắt (mặc định). Bật để vào app chỉ bằng 1 chạm.", `<label class="switch"><input type="checkbox" id="bioSwitch" ${bio ? "checked" : ""} onchange="toggleBiometric(this.checked)"><span class="track"></span></label>`)}
+      ${state.devices.length ? `<div style="padding:4px 0 8px"><div class="small muted" style="margin-bottom:4px">Thiết bị đã liên kết</div>${state.devices.map((d) => `<div class="device">${icon("phone")}<div class="grow"><b>${esc(d.device_name)}</b><br><span class="muted">${d.method === "WEBAUTHN" ? "Sinh trắc học thiết bị" : "Mô phỏng"} · ${d.last_used_at ? "Dùng " + timeAgo(d.last_used_at) : "Chưa dùng"}</span></div><button class="btn btn-sm btn-ghost" onclick="removeDevice('${esc(d.credential_id)}')">Thu hồi</button></div>`).join("")}</div>` : ""}
+      ${row("lock", "b-green", "Đổi mật khẩu", "Nên đổi định kỳ để bảo vệ ví", `<button class="btn btn-sm btn-ghost" onclick="openChangePw()">Đổi</button>`)}</div>
+    <div class="card"><div class="card-head"><h3>Tùy chỉnh ứng dụng</h3></div>
+      ${row("moon", "b-violet", "Giao diện tối", "Dịu mắt khi dùng ban đêm", `<label class="switch"><input type="checkbox" ${document.documentElement.dataset.theme === "dark" ? "checked" : ""} onchange="toggleTheme()"><span class="track"></span></label>`)}
+      ${isAdmin() ? row("bell", "b-warn", "Còi cảnh báo", "Phát âm thanh khi có cảnh báo nghiêm trọng", `<label class="switch"><input type="checkbox" ${state.alarmSound ? "checked" : ""} onchange="state.alarmSound=this.checked"><span class="track"></span></label>`) : ""}
+      ${row("phone", "b-blue", "Xem dạng điện thoại", "Hiển thị khung điện thoại trên máy tính", `<label class="switch"><input type="checkbox" ${document.body.classList.contains("mobile-preview") ? "checked" : ""} onchange="togglePreview()"><span class="track"></span></label>`)}</div>
+    <div class="card"><div class="card-head"><h3>Hỗ trợ</h3></div>${row("help", "b-gray", "Hotline 24/7", "1900 6868 — hỗ trợ sự cố đổi pin", "")}<button class="btn btn-danger btn-block mt" onclick="logout()">${icon("logout")} Đăng xuất</button></div></div></div>`;
+};
+async function saveProfile(ev) {
+  ev.preventDefault();
+  try { await apiFetch("/api/users/me", { method: "PUT", body: JSON.stringify({ full_name: $("pfName").value, phone: $("pfPhone").value, email: $("pfEmail").value, vehicle_plate: $("pfPlate").value }) }); toast("Đã cập nhật thông tin", "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); }
+}
+function openChangePw() {
+  openModal(`<h3>Đổi mật khẩu</h3><div style="margin-top:14px"><label class="field"><span>Mật khẩu hiện tại</span><div class="input-wrap"><input id="cpOld" type="password"></div></label>
+    <label class="field"><span>Mật khẩu mới</span><div class="input-wrap"><input id="cpNew" type="password"></div></label>
+    <div class="row-between"><button class="btn btn-ghost" style="flex:1" onclick="closeModal()">Hủy</button><button class="btn btn-primary" style="flex:1" onclick="doChangePw()">Lưu</button></div></div>`);
+}
+async function doChangePw() { try { await post("/api/auth/change-password", { old_password: $("cpOld").value, new_password: $("cpNew").value }); closeModal(); toast("Đã đổi mật khẩu", "success"); } catch (e) { toast(e.message, "error"); } }
+
+/* ============================ 6. KHỞI ĐỘNG ============================ */
+async function enterApp() {
+  closeModal();
+  const h = location.hash.replace("#", "");
+  state.page = canAccess(h) ? h : "home";
+  applyLayout();
+  if (state.user) { renderChrome(); $("page").innerHTML = '<div class="skel-page"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>'; }
+  await refreshCore({ render: false }); if (!state.user) return;
+  if (!canAccess(state.page)) state.page = "home";
+  renderChrome(); renderPage(); connectSSE();
+  if (navigator.geolocation && !state.pos.real) navigator.geolocation.getCurrentPosition((p) => { state.pos = { lat: p.coords.latitude, lng: p.coords.longitude, real: true }; if (["home", "stations", "swap"].includes(state.page)) renderPage(); }, () => {}, { timeout: 4000 });
+}
+window.addEventListener("resize", () => { applyLayout(); if (state.user) { renderChrome(); if (state.page === "stations") drawChart(); } });
+window.addEventListener("hashchange", () => { const h = location.hash.replace("#", ""); if (state.user && h !== state.page) go(canAccess(h) ? h : "home"); });
+window.addEventListener("DOMContentLoaded", async () => {
+  document.documentElement.dataset.theme = localStorage.getItem("ssev_theme") || "dark";
+  if (localStorage.getItem("ssev_preview") === "1") document.body.classList.add("mobile-preview");
+  applyLayout();
+  if (state.token) {
+    try { const me = await apiFetch("/api/auth/me"); state.user = me.user; await enterApp(); return; } catch (_) { state.token = ""; localStorage.removeItem("smartswapev_token"); }
+  }
+  renderAuth();
+});
+setInterval(() => { if (state.user && ["stations", "battery"].includes(state.page) && !document.hidden) { /* SSE đã cập nhật; chỉ vẽ lại biểu đồ khi cần */ } }, 15000);

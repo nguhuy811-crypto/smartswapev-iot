@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1220" />
+  <title>SmartSwapEV — Đổi pin xe máy điện thông minh</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <!--
+    Tầng 3 — Ứng dụng người dùng SmartSwapEV
+    Toàn bộ giao diện được dựng bằng JavaScript thuần trong /js/app.js:
+      - renderAuth()        : màn hình đăng nhập (SĐT/Gmail, OTP SMS, Đăng ký, Vân tay)
+      - PAGES.home/...      : các trang Trang chủ, Trạm, Đổi pin, Ví, Pin & BMS, An toàn, Tài khoản
+    Mọi lời gọi /api/* được app_main.py proxy sang Tầng 2 (Backend, cổng 8000).
+  -->
+  <div id="app" class="app">
+    <section id="authScreen" class="auth hidden"></section>
+
+    <div id="shell" class="shell hidden">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-logo">⚡</div>
+          <div>
+            <div class="brand-name">SmartSwapEV</div>
+            <div class="brand-sub">Battery Swap Network</div>
+          </div>
+        </div>
+        <nav id="sideNav" class="side-nav"></nav>
+        <div class="sidebar-foot">
+          <div id="sideUser" class="side-user"></div>
+        </div>
+      </aside>
+
+      <div class="main">
+        <header class="appbar">
+          <div class="appbar-left">
+            <h1 id="pageTitle">Trang chủ</h1>
+            <span id="sseStatus" class="live-pill off"><i></i>Đang kết nối</span>
+          </div>
+          <div class="appbar-right">
+            <button class="icon-btn" id="btnPreview" title="Xem dạng điện thoại" onclick="togglePreview()"></button>
+            <button class="icon-btn" id="btnTheme" title="Đổi giao diện sáng/tối" onclick="toggleTheme()"></button>
+            <button class="icon-btn" id="btnBell" title="Thông báo" onclick="openNotifications()">
+              <span id="bellBadge" class="dot-badge hidden">0</span>
+            </button>
+            <button class="avatar-btn" id="appbarAvatar" onclick="go('profile')"></button>
+          </div>
+        </header>
+        <div id="noticeBar" class="notice-bar"></div>
+        <main id="page" class="page"></main>
+      </div>
+
+      <nav id="bottomNav" class="bottom-nav"></nav>
+    </div>
+
+    <div id="drawerRoot"></div>
+    <div id="modalRoot"></div>
+    <div id="toastRoot" class="toast-root"></div>
+  </div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>

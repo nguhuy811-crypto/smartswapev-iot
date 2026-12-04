@@ -1,0 +1,8 @@
+{
+  "name": "SmartSwapEV IoT — Đổi Pin Xe Máy Điện Thông Minh",
+  "short_name": "SmartSwapEV",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07111a",
+  "theme_color": "#10b981"
+}
