@@ -5,6 +5,28 @@
 (function () {
   "use strict";
 
+  try {
+    var sp = new URLSearchParams(location.search);
+    var qApi = sp.get("api");
+    if (qApi !== null) {
+      var cleanedQ = qApi.trim().replace(/\/+$/, "");
+      if (!cleanedQ || /^(off|local|demo|none)$/i.test(cleanedQ)) {
+        localStorage.removeItem("ssev_api_base");
+      } else if (/^https?:\/\//i.test(cleanedQ)) {
+        localStorage.setItem("ssev_api_base", cleanedQ);
+      }
+    }
+  } catch (_) {}
+
+  var extApi = "";
+  try { extApi = window.__API_BASE__ || localStorage.getItem("ssev_api_base") || ""; } catch (_) {}
+  extApi = String(extApi || "").trim().replace(/\/+$/, "");
+  if (extApi && /^https?:\/\//i.test(extApi)) {
+    window.__API_BASE__ = extApi;
+    window.__DEMO__ = false;
+    return;
+  }
+
   window.__DEMO__ = true;
 
   var STORE_KEY = "ssev_demo_v3";
@@ -175,8 +197,45 @@
       audit_logs: [
         { id: 1, actor_user_id: null, actor_username: "SYSTEM", action: "SEED_DATABASE", target_type: "SYSTEM", target_id: "INIT", detail: { stations: 2, slots: 12, batteries: 12 }, created_at: ts },
       ],
+      promos: defaultPromos(ts),
+      loyalty: {},
       telemetry_history: hist,
     };
+  }
+
+  function defaultPromos(ts) {
+    var now = ts || nowIso();
+    return [
+      { code: "CHAOBAN", title: "Chào bạn mới — Giảm 10.000đ", desc: "Áp dụng cho mọi lượt đổi pin tại tất cả trạm SmartSwapEV", type: "fixed", value: 10000, max: 10000, tag: "Mới", builtin: true, created_at: now },
+      { code: "XANH2026", title: "Sống xanh 2026 — Giảm 20%", desc: "Giảm 20% (tối đa 15.000đ) · Tri ân khách hàng sử dụng năng lượng sạch", type: "pct", value: 20, max: 15000, tag: "Hot", builtin: true, created_at: now },
+      { code: "TRIAN50", title: "Tri ân đặc biệt — Giảm 50%", desc: "Giảm 50% (tối đa 20.000đ) cho lần đổi pin tiếp theo", type: "pct", value: 50, max: 20000, tag: "VIP", builtin: true, created_at: now },
+      { code: "GIOCAO", title: "Khung giờ vàng — Giảm 8.000đ", desc: "Ưu đãi cố định 8.000đ khi đổi pin giờ trưa hoặc tối", type: "fixed", value: 8000, max: 8000, tag: "Ngày", builtin: true, created_at: now },
+    ];
+  }
+  function defaultLoyalty() {
+    return { bonusPoints: 0, spentPoints: 0, checkinDates: [], claimedVouchers: ["CHAOBAN"], usedVouchers: [], giftDate: "", refUsed: false, feedbackSent: false, feedbackRewarded: false, selectedVoucher: "" };
+  }
+  function sanitizeLoyalty(data) {
+    var clean = defaultLoyalty();
+    if (data && typeof data === "object") {
+      clean.bonusPoints = Math.max(0, parseInt(data.bonusPoints, 10) || 0);
+      clean.spentPoints = Math.max(0, parseInt(data.spentPoints, 10) || 0);
+      clean.checkinDates = Array.isArray(data.checkinDates) ? data.checkinDates.slice(0, 366).map(function (x) { return String(x).slice(0, 20); }) : [];
+      clean.claimedVouchers = Array.isArray(data.claimedVouchers) ? data.claimedVouchers.slice(0, 60).map(function (x) { return String(x).trim().toUpperCase().slice(0, 24); }).filter(Boolean) : ["CHAOBAN"];
+      clean.usedVouchers = Array.isArray(data.usedVouchers) ? data.usedVouchers.slice(0, 60).map(function (x) { return String(x).trim().toUpperCase().slice(0, 24); }).filter(Boolean) : [];
+      clean.giftDate = String(data.giftDate || "").slice(0, 20);
+      clean.refUsed = Boolean(data.refUsed);
+      clean.feedbackSent = Boolean(data.feedbackSent);
+      clean.feedbackRewarded = Boolean(data.feedbackRewarded);
+      clean.selectedVoucher = String(data.selectedVoucher || "").trim().toUpperCase().slice(0, 24);
+    }
+    return clean;
+  }
+  function ensureDbBackfill(obj) {
+    if (!obj) return obj;
+    if (!Array.isArray(obj.promos) || !obj.promos.length) obj.promos = defaultPromos();
+    if (!obj.loyalty || typeof obj.loyalty !== "object") obj.loyalty = {};
+    return obj;
   }
 
   var memFallback = null;
@@ -186,11 +245,11 @@
       if (raw) {
         var parsed = JSON.parse(raw);
         if (parsed && parsed.v === 3 && Array.isArray(parsed.users) && Array.isArray(parsed.stations)) {
-          return parsed;
+          return ensureDbBackfill(parsed);
         }
       }
     } catch (_) {
-      if (memFallback) return memFallback;
+      if (memFallback) return ensureDbBackfill(memFallback);
     }
     var init = createInitialState();
     saveDb(init, false);
@@ -228,8 +287,8 @@
       if (raw) {
         var parsed = JSON.parse(raw);
         if (parsed && parsed.v === 3) {
-          db = parsed;
-          memFallback = parsed;
+          db = ensureDbBackfill(parsed);
+          memFallback = db;
         }
       }
     } catch (_) {}
@@ -1395,6 +1454,13 @@
         requireAuth(headers, ["ADMIN"]);
         return { status: 200, data: { audit_logs: clone(db.audit_logs.slice(0, 80)) } };
       }
+      if (path === "/api/promos") {
+        return { status: 200, data: { promos: clone(db.promos || []) } };
+      }
+      if (path === "/api/loyalty/me") {
+        var lu = requireAuth(headers);
+        return { status: 200, data: { loyalty: clone(Object.assign(defaultLoyalty(), (db.loyalty && db.loyalty[String(lu.id)]) || {})) } };
+      }
       if (path === "/api/admin/overview") {
         requireAuth(headers, ["ADMIN"]);
         var done = db.swaps.filter(function (s) { return s.state === "COMPLETED"; });
@@ -1758,6 +1824,26 @@
         publishSse("notices", { id: notice.id });
         return { status: 201, data: { notice: clone(notice) } };
       }
+      if (path === "/api/promos") {
+        var pAdm = requireAuth(headers, ["ADMIN"]);
+        var pCode = String(body.code || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+        var pTitle = String(body.title || "").trim();
+        var pType = String(body.type || "fixed").trim().toLowerCase();
+        var pVal = parseInt(body.value, 10) || 0;
+        var pMax = parseInt(body.max || pVal, 10) || pVal;
+        if (pCode.length < 3 || pCode.length > 24 || !pTitle || pVal <= 0 || (pType !== "fixed" && pType !== "pct")) {
+          throw AppError("Vui lòng nhập mã (>=3 ký tự), tiêu đề và mức giảm hợp lệ", 400, "INVALID_PROMO");
+        }
+        pMax = pType === "fixed" ? pVal : Math.max(1, pMax);
+        var pDesc = String(body.desc || "").trim() || (pType === "pct" ? ("Giảm " + pVal + "% tối đa " + pMax.toLocaleString("vi-VN") + " đ khi đổi pin") : ("Giảm trực tiếp " + pVal.toLocaleString("vi-VN") + " đ cho mọi lượt đổi pin"));
+        var exP = db.promos.find(function (x) { return x.code === pCode; });
+        var promoObj = { code: pCode, title: pTitle, desc: pDesc, type: pType, value: pVal, max: pMax, tag: String(body.tag || "Mới").slice(0, 20) || "Mới", builtin: Boolean(exP && exP.builtin), created_at: nowIso() };
+        db.promos = [promoObj].concat(db.promos.filter(function (x) { return x.code !== pCode; }));
+        addAudit("CREATE_PROMO", "PROMO", pCode, { title: pTitle, type: pType, value: pVal }, pAdm.id, pAdm.username);
+        saveDb(db, true);
+        publishSse("promos", { code: pCode });
+        return { status: 201, data: { promo: clone(promoObj) } };
+      }
       if (path.indexOf("/api/notices/") === 0 && path.slice(-4) === "/end") {
         requireAuth(headers, ["ADMIN"]);
         var nid = parseInt(path.slice("/api/notices/".length, -4), 10);
@@ -1852,6 +1938,13 @@
     }
 
     if (method === "PUT") {
+      if (path === "/api/loyalty/me") {
+        var lpu = requireAuth(headers);
+        var savedLoy = sanitizeLoyalty(body);
+        db.loyalty[String(lpu.id)] = savedLoy;
+        saveDb(db, true);
+        return { status: 200, data: { loyalty: clone(savedLoy) } };
+      }
       if (path === "/api/settings") {
         var setU = requireAuth(headers, ["ADMIN"]);
         var en = Boolean(body.auto_resolve_default);
@@ -1892,6 +1985,22 @@
         return { status: 200, data: { rule: clone(ruleObj) } };
       }
       throw AppError("Endpoint PUT " + path + " không tồn tại", 404, "NOT_FOUND");
+    }
+
+    if (method === "DELETE") {
+      if (path.indexOf("/api/promos/") === 0) {
+        var pdAdm = requireAuth(headers, ["ADMIN"]);
+        var dCode = decodeURIComponent(path.slice("/api/promos/".length)).trim().toUpperCase();
+        var targetP = db.promos.find(function (x) { return x.code === dCode; });
+        if (!targetP) throw AppError("Không tìm thấy mã ưu đãi " + dCode, 404, "PROMO_NOT_FOUND");
+        if (targetP.builtin) throw AppError("Không thể xóa mã mặc định của hệ thống", 400, "CANNOT_DELETE_BUILTIN_PROMO");
+        db.promos = db.promos.filter(function (x) { return x.code !== dCode; });
+        addAudit("DELETE_PROMO", "PROMO", dCode, {}, pdAdm.id, pdAdm.username);
+        saveDb(db, true);
+        publishSse("promos", { code: dCode, deleted: true });
+        return { status: 200, data: { deleted: true, code: dCode } };
+      }
+      throw AppError("Endpoint DELETE " + path + " không tồn tại", 404, "NOT_FOUND");
     }
 
     throw AppError("Method " + method + " không hỗ trợ", 405, "METHOD_NOT_ALLOWED");

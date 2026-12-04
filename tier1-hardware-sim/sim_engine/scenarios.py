@@ -21,6 +21,8 @@ def apply_scenario(station, scenario_name: str, slot_number: int = 4) -> dict:
         if name == "normal":
             station.fault_mode = "normal"
             station.fault_slot_number = None
+            station.wifi_connected = True
+            station.maintenance_mode = False
             station.cabinet_temp_c = 28.8
             station.smoke_ppm = 16.0
             station.fan_on = False

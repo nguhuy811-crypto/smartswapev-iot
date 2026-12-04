@@ -296,6 +296,7 @@ class VirtualStation:
                     s["slot_temp_c"] = 29.0
                     s["cell_delta_mv"] = 14.0
                     s["bms_status"] = "OK"
+                    s["soh"] = max(float(s["soh"]), 92.0)
                 self.append_serial("[SYSTEM] Alarm RESET executed from Backend")
 
         try:

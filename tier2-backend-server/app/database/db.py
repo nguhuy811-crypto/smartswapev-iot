@@ -283,6 +283,24 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     detail_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS promos (
+    code TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    promo_type TEXT NOT NULL CHECK (promo_type IN ('fixed', 'pct')),
+    value INTEGER NOT NULL,
+    max_discount_vnd INTEGER NOT NULL,
+    tag TEXT NOT NULL DEFAULT 'Mới',
+    builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_loyalty (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    state_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -314,8 +332,28 @@ class Database:
             self._init_schema()
             self._migrate_schema()
             self._seed_initial_data()
+            self._seed_default_promos()
             self._backfill_demo_emails()
             self._migrate_admin_credentials()
+
+    def _seed_default_promos(self) -> None:
+        """Seed built-in loyalty/campaign promo codes cleanly (idempotent)."""
+        now = utc_now_iso()
+        defaults = [
+            ("CHAOBAN", "Chào bạn mới — Giảm 10.000đ", "Áp dụng cho mọi lượt đổi pin tại tất cả trạm SmartSwapEV", "fixed", 10000, 10000, "Mới", 1, now),
+            ("XANH2026", "Sống xanh 2026 — Giảm 20%", "Giảm 20% (tối đa 15.000đ) · Tri ân khách hàng sử dụng năng lượng sạch", "pct", 20, 15000, "Hot", 1, now),
+            ("TRIAN50", "Tri ân đặc biệt — Giảm 50%", "Giảm 50% (tối đa 20.000đ) cho lần đổi pin tiếp theo", "pct", 50, 20000, "VIP", 1, now),
+            ("GIOCAO", "Khung giờ vàng — Giảm 8.000đ", "Ưu đãi cố định 8.000đ khi đổi pin giờ trưa hoặc tối", "fixed", 8000, 8000, "Ngày", 1, now),
+        ]
+        with self.lock:
+            self.conn.executemany(
+                """
+                INSERT OR IGNORE INTO promos (
+                    code, title, description, promo_type, value, max_discount_vnd, tag, builtin, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                defaults,
+            )
 
     def _migrate_admin_credentials(self) -> None:
         """Tài khoản Admin mặc định: admin@gmail.com / admin (nâng cấp CSDL cũ + cho phép đặt mật khẩu qua biến môi trường)."""

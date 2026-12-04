@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import json
 import mimetypes
 import os
+import urllib.error
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 APP_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = APP_DIR / "public"
+TEXT_MIMES = {"application/javascript", "application/json", "image/svg+xml", "application/manifest+json"}
 
 
 def make_client_handler(backend_url: str):
@@ -25,6 +30,23 @@ def make_client_handler(backend_url: str):
         def log_message(self, format: str, *args) -> None:
             return
 
+        def _send_cors_headers(self) -> None:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Content-Type, Authorization, X-Station-Key",
+            )
+
+        def _send_json_cors(self, status_code: int, payload: dict) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status_code)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def _serve_static(self, rel_path: str) -> None:
             if not rel_path or rel_path == "/":
                 rel_path = "index.html"
@@ -32,21 +54,95 @@ def make_client_handler(backend_url: str):
             if not str(target).startswith(str(PUBLIC_DIR.resolve())) or not target.is_file():
                 target = PUBLIC_DIR / "index.html"
             mime, _ = mimetypes.guess_type(str(target))
+            mime = mime or "application/octet-stream"
+            ctype = f"{mime}; charset=utf-8" if (mime.startswith("text/") or mime in TEXT_MIMES) else mime
             data = target.read_bytes()
             self.send_response(200)
-            self.send_header("Content-Type", f"{mime or 'application/octet-stream'}; charset=utf-8")
+            self._send_cors_headers()
+            self.send_header("Content-Type", ctype)
+            if target.suffix in {".html", ".js", ".css", ".json"}:
+                self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
+        def _handle_admin_sim(self) -> None:
+            auth = self.headers.get("Authorization") or ""
+            if not auth.startswith("Bearer "):
+                self._send_json_cors(401, {"error": "Thiếu token xác thực quản trị", "code": "UNAUTHORIZED"})
+                return
+
+            # Xác thực token & quyền ADMIN qua Tầng 2
+            conn = http.client.HTTPConnection(backend_host, backend_port, timeout=10)
+            try:
+                conn.request("GET", "/api/auth/me", headers={"Authorization": auth})
+                resp = conn.getresponse()
+                raw = resp.read()
+                if resp.status != 200:
+                    self.send_response(resp.status)
+                    self._send_cors_headers()
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                me_data = json.loads(raw.decode("utf-8"))
+                if (me_data.get("user") or {}).get("role") != "ADMIN":
+                    self._send_json_cors(403, {"error": "Chỉ quản trị viên mới được điều khiển mô phỏng", "code": "FORBIDDEN"})
+                    return
+            except Exception as exc:
+                self._send_json_cors(502, {"error": f"Không kết nối được Tầng 2: {exc}"})
+                return
+            finally:
+                conn.close()
+
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            except Exception:
+                self._send_json_cors(400, {"error": "Dữ liệu JSON không hợp lệ", "code": "INVALID_JSON"})
+                return
+
+            sim_url = os.environ.get("SMARTSWAP_SIM_URL", "http://127.0.0.1:8081").rstrip("/")
+            req = urllib.request.Request(
+                f"{sim_url}/sim/scenario",
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=6) as r:
+                    sim_res = json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                self._send_json_cors(exc.code, {"error": exc.read().decode("utf-8", errors="ignore")})
+                return
+            except Exception as exc:
+                self._send_json_cors(502, {"error": f"Không kết nối được Tầng 1 Simulator: {exc}"})
+                return
+
+            scenario = str(body.get("scenario", "")).lower().strip()
+            station_code = str(body.get("station_code", "STN-HUST-01"))
+            if scenario == "normal":
+                ctl_conn = http.client.HTTPConnection(backend_host, backend_port, timeout=10)
+                try:
+                    ctl_body = json.dumps({"action": "RESET_ALARM"}).encode("utf-8")
+                    ctl_conn.request(
+                        "POST",
+                        f"/api/stations/{urllib.parse.quote(station_code, safe='')}/control",
+                        body=ctl_body,
+                        headers={"Authorization": auth, "Content-Type": "application/json"},
+                    )
+                    ctl_conn.getresponse().read()
+                except Exception:
+                    pass
+                finally:
+                    ctl_conn.close()
+
+            self._send_json_cors(200, sim_res)
+
         def _proxy_to_backend(self, method: str) -> None:
             if self.path.startswith("/api/iot/") and os.environ.get("BLOCK_IOT_PROXY") == "1":
-                msg = '{"error":"Endpoint phần cứng IoT không mở công khai","code":"FORBIDDEN"}'.encode("utf-8")
-                self.send_response(403)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(msg)))
-                self.end_headers()
-                self.wfile.write(msg)
+                self._send_json_cors(403, {"error": "Endpoint phần cứng IoT không mở công khai", "code": "FORBIDDEN"})
                 return
             length = int(self.headers.get("Content-Length", "0") or "0")
             body = self.rfile.read(length) if length > 0 else None
@@ -68,8 +164,10 @@ def make_client_handler(backend_url: str):
 
                 if is_sse:
                     self.send_response(resp.status)
+                    self._send_cors_headers()
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache")
+                    self.send_header("X-Accel-Buffering", "no")
                     self.send_header("Connection", "keep-alive")
                     self.end_headers()
                     while True:
@@ -81,6 +179,7 @@ def make_client_handler(backend_url: str):
                 else:
                     resp_body = resp.read()
                     self.send_response(resp.status)
+                    self._send_cors_headers()
                     ctype = resp.getheader("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Type", ctype)
                     self.send_header("Content-Length", str(len(resp_body)))
@@ -89,23 +188,19 @@ def make_client_handler(backend_url: str):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
             except Exception as exc:
-                err_bytes = f'{{"error":"Không kết nối được Tầng 2 Backend: {exc}"}}'.encode("utf-8")
                 try:
-                    self.send_response(502)
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Content-Length", str(len(err_bytes)))
-                    self.end_headers()
-                    self.wfile.write(err_bytes)
+                    self._send_json_cors(502, {"error": f"Không kết nối được Tầng 2 Backend: {exc}"})
                 except Exception:
                     pass
             finally:
                 conn.close()
 
         def do_OPTIONS(self) -> None:
-            if self.path.startswith("/api/"):
+            if self.path.startswith("/api/") and urlparse(self.path).path != "/api/admin/sim":
                 self._proxy_to_backend("OPTIONS")
             else:
                 self.send_response(204)
+                self._send_cors_headers()
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
@@ -116,7 +211,9 @@ def make_client_handler(backend_url: str):
                 self._serve_static(urlparse(self.path).path)
 
         def do_POST(self) -> None:
-            if self.path.startswith("/api/"):
+            if urlparse(self.path).path == "/api/admin/sim":
+                self._handle_admin_sim()
+            elif self.path.startswith("/api/"):
                 self._proxy_to_backend("POST")
             else:
                 self.send_error(405, "Method Not Allowed")

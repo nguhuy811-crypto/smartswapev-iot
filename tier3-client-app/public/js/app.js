@@ -16,6 +16,20 @@ const NOTIF_KEY = "ssev_notifications";
 const FAV_KEY = "ssev_favorites";
 const DEFAULT_POS = { lat: 21.0285, lng: 105.8542 }; // Hồ Gươm (dùng khi không lấy được GPS)
 
+const API_BASE = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get("api");
+    if (q !== null) {
+      const c = q.trim().replace(/\/+$/, "");
+      if (!c || /^(off|local|demo|none)$/i.test(c)) localStorage.removeItem("ssev_api_base");
+      else if (/^https?:\/\//i.test(c)) localStorage.setItem("ssev_api_base", c);
+    }
+    const saved = window.__API_BASE__ || localStorage.getItem("ssev_api_base") || "";
+    return /^https?:\/\//i.test(saved) ? saved.replace(/\/+$/, "") : "";
+  } catch (_) { return ""; }
+})();
+const apiUrl = (path) => (API_BASE && path.startsWith("/api/") ? API_BASE + path : path);
+
 const state = {
   token: localStorage.getItem("smartswapev_token") || "",
   user: null, activeBattery: null, activeSwap: null,
@@ -28,8 +42,9 @@ const state = {
   favorites: JSON.parse(localStorage.getItem(FAV_KEY) || "[]"),
   pos: { ...DEFAULT_POS, real: false },
   payMethod: "MOMO_QR", alarmSound: true, sse: null, lastCritAlert: 0, refreshing: false,
+  pendingRefresh: false, pendingRender: false, savingLoyalty: 0,
   adminOverview: null, chargeSliderVal: null, countCache: {}, incidents: [], autoDefault: false, notices: [], feedback: [], fbRating: 0,
-  guideTab: "", calcKm: 25, selectedVoucher: "",
+  guideTab: "", calcKm: 25, selectedVoucher: "", promos: [], loyalty: null,
 };
 
 const IC = {
@@ -138,7 +153,7 @@ async function apiFetch(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(apiUrl(path), { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && state.token && !path.startsWith("/api/auth/")) { logout(true); }
@@ -150,22 +165,37 @@ async function apiFetch(path, options = {}) {
 const post = (path, body = {}) => apiFetch(path, { method: "POST", body: JSON.stringify(body) });
 
 async function refreshCore({ render = true } = {}) {
-  if (!state.token || state.refreshing) return;
+  if (!state.token) return;
+  if (state.refreshing) {
+    state.pendingRefresh = true;
+    state.pendingRender = state.pendingRender || render;
+    return;
+  }
   state.refreshing = true;
   try {
     const prevSwap = state.activeSwap;
-    const [me, st, bat, sw, wal, al, ru, stats, bio, hist, nt] = await Promise.all([
+    const [me, st, bat, sw, wal, al, ru, stats, bio, hist, nt, prRes, loyRes] = await Promise.all([
       apiFetch("/api/auth/me"), apiFetch("/api/stations"), apiFetch("/api/batteries"), apiFetch("/api/swaps"),
       apiFetch("/api/wallet"), apiFetch("/api/alerts"), apiFetch("/api/rules"), apiFetch("/api/stats/me"),
       apiFetch("/api/auth/biometric"),
       apiFetch(`/api/telemetry/history?station_code=${encodeURIComponent(state.selectedStation)}&limit=40`),
       apiFetch("/api/notices"),
+      apiFetch("/api/promos").catch(() => null),
+      apiFetch("/api/loyalty/me").catch(() => null),
     ]);
     state.notices = nt.notices || [];
     state.user = me.user; state.activeBattery = me.active_battery; state.activeSwap = me.active_swap;
     state.stations = st.stations || []; state.batteries = bat.batteries || []; state.swaps = sw.swaps || [];
     state.wallet = wal; state.alerts = al.alerts || []; state.rules = ru.rules || []; state.stats = stats;
     state.devices = bio.devices || []; state.history = hist.history || [];
+    if (prRes && Array.isArray(prRes.promos) && prRes.promos.length) {
+      state.promos = prRes.promos;
+      savePromos(prRes.promos);
+    }
+    if (loyRes && loyRes.loyalty && !state.savingLoyalty) {
+      state.loyalty = loyRes.loyalty;
+      try { localStorage.setItem(loyaltyKey(), JSON.stringify(loyRes.loyalty)); } catch (_) {}
+    }
     if (isAdmin()) {
       const [auditRes, ovRes, incRes, fbRes] = await Promise.all([
         apiFetch("/api/audit-logs"),
@@ -189,11 +219,17 @@ async function refreshCore({ render = true } = {}) {
   } catch (e) { console.warn("refreshCore", e); }
   state.refreshing = false;
   if (render) renderChrome(), renderPage();
+  if (state.pendingRefresh) {
+    const nextRender = state.pendingRender;
+    state.pendingRefresh = false;
+    state.pendingRender = false;
+    await refreshCore({ render: nextRender });
+  }
 }
 
 function connectSSE() {
   if (state.sse) state.sse.close();
-  const sse = new EventSource("/api/stream");
+  const sse = new EventSource(apiUrl("/api/stream"));
   state.sse = sse;
   const pill = $("sseStatus");
   sse.addEventListener("connected", () => { pill.className = "live-pill"; pill.innerHTML = "<i></i>Trực tiếp"; });
@@ -214,6 +250,7 @@ function connectSSE() {
   sse.addEventListener("swap_update", (ev) => { handleSwapEvent(ev); soft(); });
   sse.addEventListener("payment", soft);
   sse.addEventListener("notices", () => refreshNotices());
+  sse.addEventListener("promos", soft);
   sse.addEventListener("incident", (ev) => {
     try {
       const inc = JSON.parse(ev.data).data;
@@ -504,7 +541,9 @@ async function removeDevice(cid) {
   toast("Đã thu hồi thiết bị", "info"); await refreshCore();
 }
 function logout(silent) {
-  state.token = ""; state.user = null; localStorage.removeItem("smartswapev_token");
+  state.token = ""; state.user = null; state.loyalty = null; state.selectedVoucher = ""; state.promos = [];
+  state.activeBattery = null; state.activeSwap = null;
+  localStorage.removeItem("smartswapev_token");
   if (state.sse) { state.sse.close(); state.sse = null; }
   clearInterval(state.qrTimer); state.qr = null; closeModal(); closeDrawer();
   state.page = "home"; history.replaceState(null, "", location.pathname);
@@ -712,12 +751,12 @@ const AFTER = {};
 PAGES.home = () => (isAdmin() ? adminHomePage() : riderHomePage());
 
 function riderHomePage() {
-  const u = state.user, b = state.activeBattery, st = state.stats || {}, sw = state.activeSwap;
+  const u = state.user, b = state.activeBattery, st = state.stats || {}, sw = state.activeSwap, mi = memberTierInfo();
   const hour = new Date().getHours(), greet = hour < 11 ? "Chào buổi sáng" : hour < 18 ? "Chào buổi chiều" : "Chào buổi tối";
   const nearest = sortedStations()[0];
   const lowBat = b && b.soc < 25;
   const range = b ? Math.round((b.soc / 100) * 1.8 * 33 * (b.soh / 100)) : 0;
-  const tierNext = st.next_tier_points ? Math.min(100, Math.round(((st.points || 0) / st.next_tier_points) * 100)) : 100;
+  const tierNext = mi.nextAt ? Math.min(100, Math.round((mi.points / mi.nextAt) * 100)) : 100;
 
   const banners = [];
   if (sw) banners.push(`<div class="banner" onclick="go('swap')"><div class="bn-ic">${icon("swap")}</div><div><b>Phiên đổi pin đang diễn ra</b><span>${esc(sw.station_code)} · ${esc(VN[sw.state] || sw.state)} — chạm để tiếp tục</span></div></div>`);
@@ -727,9 +766,9 @@ function riderHomePage() {
   return `<div class="stack">
     <div class="hero-card"><div class="hero-row"><div><p>${greet},</p><h2>${esc(u.full_name)} 👋</h2>
       <p>Sẵn sàng cho chuyến đi xanh hôm nay?</p></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="hero-chip">${icon("star")} Hạng ${esc(st.tier || "Đồng")}</span><span class="hero-chip">${st.points || 0} điểm</span></div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="hero-chip">${icon("star")} Hạng ${esc(mi.tier)}</span><span class="hero-chip">${mi.points} điểm</span></div></div>
       <div class="tier-bar" style="background:rgba(255,255,255,.25)"><i style="width:${tierNext}%;background:#fff"></i></div>
-      <p style="margin-top:6px;font-size:12px">${st.next_tier_points ? `Còn ${st.next_tier_points - (st.points || 0)} điểm để lên hạng tiếp theo` : "Bạn đang ở hạng cao nhất 🎉"}</p></div>
+      <p style="margin-top:6px;font-size:12px">${mi.nextAt ? `Còn ${mi.nextAt - mi.points} điểm để lên hạng tiếp theo` : "Bạn đang ở hạng cao nhất 🎉"}</p></div>
     ${banners.join("")}
     <div class="grid-2">
       <div class="card"><div class="card-head"><h3>Pin trên xe</h3>${b ? badge(b.bms_status) : ""}</div>
@@ -1056,7 +1095,7 @@ async function stepDispense(c) {
       if (calc.totalDisc > 0) payload = { discount_vnd: calc.totalDisc, voucher_code: calc.label };
       const usedCode = calc.promo ? calc.promo.code : "";
       await post(`/api/swaps/${c}/dispense`, payload);
-      if (usedCode) markVoucherUsed(usedCode);
+      if (usedCode) await markVoucherUsed(usedCode);
       state.selectedVoucher = "";
       saveLoyaltySelected("");
     } else {
@@ -1081,7 +1120,7 @@ function showReceipt(s) {
 const PAY = [["MOMO_QR", "Momo", "#d82d8b"], ["ZALOPAY", "ZaloPay", "#0068ff"], ["BANK_TRANSFER", "Ngân hàng", "#0f766e"], ["VISA_CARD", "Thẻ", "#1d4ed8"]];
 PAGES.wallet = () => {
   const txs = state.wallet.transactions || [], daily = (state.stats && state.stats.daily_spending) || [], max = Math.max(1, ...daily.map((d) => d.spent_vnd));
-  const dow = (d) => ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(d).getDay()];
+  const dow = (d) => ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(d + "T12:00:00Z").getUTCDay()];
   return `<div class="stack"><div class="grid-2"><div class="stack">
     <div class="wallet-card"><div><div class="w-label">Số dư khả dụng</div><div class="w-balance">${cnt("wal", state.wallet.wallet_balance_vnd || 0, { vnd: true })}</div><div class="chip-ic"></div></div><div class="w-row"><span class="small">${esc(state.user.full_name)}</span><span class="small">SmartSwap Pay</span></div></div>
     <div class="card"><div class="card-head"><h3>Nạp tiền vào ví</h3></div>
@@ -1344,11 +1383,19 @@ async function toggleIncAuto(id, on) { try { await post(`/api/incidents/${id}/au
 async function setAutoDefault(on) { try { await apiFetch("/api/settings", { method: "PUT", body: JSON.stringify({ auto_resolve_default: !!on }) }); state.autoDefault = !!on; toast(on ? "Bật: sự cố mới sẽ tự động giải quyết" : "Tắt: sự cố mới chờ bạn xử lý", "info"); await refreshCore(); } catch (e) { toast(e.message, "error"); } }
 function closeIncident(id) { confirmDialog("Đóng sự cố?", "Các bước chưa làm sẽ bị bỏ qua và cảnh báo liên quan được đánh dấu đã xử lý.", "Đóng sự cố", async () => { try { await post(`/api/incidents/${id}/close`); await refreshCore(); } catch (e) { toast(e.message, "error"); } }); }
 async function demoSim(name) {
-  if (!window.DEMO) return;
   const st = stationOf(curCode()), hot = st && st.slots.filter((s) => s.battery_uid).sort((a, b) => b.slot_temp_c - a.slot_temp_c)[0];
-  window.DEMO.sim(curCode(), name, hot ? hot.slot_number : 4);
-  toast(`Đã mô phỏng phần cứng: ${name}`, "info");
-  await refreshCore();
+  const slotNo = hot ? hot.slot_number : 4;
+  if (window.DEMO) {
+    window.DEMO.sim(curCode(), name, slotNo);
+    toast(`Đã mô phỏng phần cứng: ${name}`, "info");
+    await refreshCore();
+    return;
+  }
+  try {
+    await post("/api/admin/sim", { station_code: curCode(), scenario: name, slot_number: slotNo });
+    toast(`Đã kích hoạt kịch bản phần cứng: ${name}`, name === "normal" ? "success" : "info");
+    await refreshCore();
+  } catch (e) { toast(e.message, "error"); }
 }
 async function scnAct(id, i) {
   const sc = SAFETY_SCENARIOS.find((s) => s.id === id), st = stationOf(curCode()); if (!sc || !st) return;
@@ -1390,9 +1437,7 @@ function safetyConsole() {
           : `<div class="empty">${icon("shield", "ic")}<br>Không có đề xuất — mọi thứ đang ổn định</div>`}
         <div class="rec-tools"><button class="btn btn-sm btn-ghost" onclick="cutAll()">${icon("bolt")} Master Cut-off</button><button class="btn btn-sm btn-ghost" onclick="sx('SET_BUZZER',1,{buzzer_on:false},'Đã tắt còi')">${icon("bell")} Tắt còi</button></div></div></div>
     <div class="card"><div class="card-head"><div><h3>Kịch bản sự cố &amp; cách giải quyết</h3><div class="sub">Từ mức trung bình đến tồi tệ nhất · bấm nút để thực thi trên trạm đang chọn (${esc(st.station_code)})</div></div>
-      ${window.__DEMO__
-        ? `<div class="demo-sim"><button class="btn btn-sm btn-danger" onclick="demoSim('thermal_runaway')">🔥 Cháy pin</button><button class="btn btn-sm btn-warn" onclick="demoSim('bms_fault')">⚠️ Lệch cell</button><button class="btn btn-sm btn-ghost" onclick="demoSim('wifi_loss')">📡 Mất mạng</button><button class="btn btn-sm btn-soft" onclick="demoSim('normal')">✅ Bình thường</button></div>`
-        : `<a class="btn btn-sm btn-ghost" href="http://${location.hostname}:8081" target="_blank">Thử tạo sự cố trên bàn phần cứng ↗</a>`}</div>
+      <div class="demo-sim"><button class="btn btn-sm btn-danger" onclick="demoSim('thermal_runaway')">🔥 Cháy pin</button><button class="btn btn-sm btn-warn" onclick="demoSim('bms_fault')">⚠️ Lệch cell</button><button class="btn btn-sm btn-ghost" onclick="demoSim('wifi_loss')">📡 Mất mạng</button><button class="btn btn-sm btn-soft" onclick="demoSim('normal')">✅ Bình thường</button></div></div>
       <div class="scn-grid">${SAFETY_SCENARIOS.map((sc) => `<div class="scn-card L${sc.lvl} ${sc.id === "runaway" ? "worst" : ""}"><div class="scn-head"><span class="rc-ic">${icon(sc.ic)}</span><div><b>${sc.title}</b><div class="small muted">${sc.sign}</div></div><span class="badge ${sc.id === "runaway" ? "b-red" : sc.lvl === 2 ? "b-warn" : "b-blue"}">${sc.tag}</span></div>
         <div class="scn-risk">⚠ ${sc.risk}</div><ol>${sc.steps.map((s) => `<li>${s}</li>`).join("")}</ol>
         <div class="auto-box"><div class="ab-title">${icon("bolt")} Bấm 1 phát sẽ tự động:</div><ul>${(PB_AUTO[sc.id] || []).map((s) => `<li>${s}</li>`).join("")}</ul>
@@ -1488,7 +1533,7 @@ const customersBase = () => {
       <div class="kpi"><span>Tổng điện năng bán</span><b>${cnt("kwh", ov.total_kwh || 0, { dec: 2, suffix: " kWh" })}</b></div>
       <div class="kpi"><span>Tổng khách hàng</span><b>${cnt("riders", riders.length)}</b></div>
     </div>
-    <div class="card"><div class="card-head"><h3>Danh sách Khách hàng &amp; Hỗ trợ Ví</h3><span class="sub">${riders.length} tài khoản RIDER</span><button class="btn btn-sm btn-ghost" onclick="exportUsersCsv()">${icon("download")} Xuất CSV dữ liệu người dùng</button></div>
+    <div class="card"><div class="card-head"><div><h3>Danh sách Khách hàng &amp; Hỗ trợ Ví</h3><div class="sub">${riders.length} tài khoản RIDER</div></div><button class="btn btn-sm btn-ghost" onclick="exportUsersCsv()">${icon("download")} Xuất CSV dữ liệu người dùng</button></div>
       <div class="table-wrap"><table class="compact"><thead><tr><th>Khách hàng</th><th>SĐT / Gmail</th><th>Biển số</th><th>RFID</th><th>Pin trên xe</th><th>Lượt đổi</th><th>Tổng chi</th><th>Số dư ví</th><th>Thao tác</th></tr></thead><tbody>
       ${riders.map((r) => `<tr>
         <td><b>${esc(r.full_name)}</b><br><span class="small muted">${esc(r.username)}</span></td>
@@ -1499,7 +1544,7 @@ const customersBase = () => {
         <td>${r.completed_swaps}</td>
         <td>${fmtVnd(r.total_spent_vnd)}</td>
         <td><b style="color:var(--primary)">${fmtVnd(r.wallet_balance_vnd)}</b></td>
-        <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id}, '${esc(r.full_name)}')">+ Cộng tiền</button></td>
+        <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id})">+ Cộng tiền</button></td>
       </tr>`).join("")}
       </tbody></table></div></div>
   </div>`;
@@ -1563,6 +1608,7 @@ function setFbRating(n) { state.fbRating = n; document.querySelectorAll("#fbStar
 async function submitFeedback() {
   try {
     const rating = state.fbRating;
+    if (!rating || rating < 1 || rating > 5) return toast("Vui lòng chọn số sao từ 1 đến 5 ★", "warn");
     const category = $("fbCat").value;
     const comment = ($("fbText").value || "").trim();
     await post("/api/feedback", { rating, category, comment });
@@ -1582,7 +1628,7 @@ async function submitFeedback() {
           bonusWallet = true;
         } catch (_) {}
       }
-      saveLoyalty(l);
+      await saveLoyalty(l);
       state.fbRating = 0;
       if ($("fbText")) $("fbText").value = "";
       await refreshCore();
@@ -1596,7 +1642,7 @@ async function submitFeedback() {
         <div class="stack"><button class="btn btn-primary btn-block btn-lg" onclick="closeModal();useVoucherNow('GOPY15')">Dùng mã GOPY15 đổi pin ngay</button>
           <button class="btn btn-soft btn-block" onclick="closeModal();go('rewards')">Xem kho ưu đãi</button></div></div>`);
     } else if (!l.feedbackRewarded) {
-      saveLoyalty(l);
+      await saveLoyalty(l);
       state.fbRating = 0;
       if ($("fbText")) $("fbText").value = "";
       toast("Cảm ơn bạn đã đánh giá! Hãy viết nhận xét từ 10 ký tự trở lên để nhận quà +20 điểm & mã GOPY15 (-15.000đ) 🎁", "info", 5500);
@@ -1604,10 +1650,10 @@ async function submitFeedback() {
     } else {
       if (comment.length >= 10) {
         l.bonusPoints = (l.bonusPoints || 0) + 5;
-        saveLoyalty(l);
+        await saveLoyalty(l);
         toast("Cảm ơn bạn đã tiếp tục góp ý! +5 điểm Tri ân 💚", "success", 4000);
       } else {
-        saveLoyalty(l);
+        await saveLoyalty(l);
         toast("Cảm ơn bạn đã góp ý! 💚", "success");
       }
       state.fbRating = 0;
@@ -1618,7 +1664,9 @@ async function submitFeedback() {
 }
 
 function openAdminCredit(userId, fullName) {
-  openModal(`<h3>Cộng / Hoàn tiền ví</h3><p class="muted small" style="margin-bottom:14px">Khách hàng: <b>${esc(fullName)}</b></p>
+  const rider = ((state.adminOverview && state.adminOverview.riders) || []).find((x) => x.id === userId);
+  const name = fullName || (rider && rider.full_name) || "Khách hàng";
+  openModal(`<h3>Cộng / Hoàn tiền ví</h3><p class="muted small" style="margin-bottom:14px">Khách hàng: <b>${esc(name)}</b></p>
     <label class="field"><span>Số tiền cộng (VND)</span><div class="input-wrap"><input id="acAmt" type="number" min="1000" step="1000" value="50000"></div></label>
     <label class="field"><span>Lý do</span><div class="input-wrap"><input id="acReason" placeholder="VD: Hoàn tiền sự cố ngăn tủ / Khuyến mãi"></div></label>
     <div class="row-between"><button class="btn btn-ghost" style="flex:1" onclick="closeModal()">Hủy</button>
@@ -1746,6 +1794,7 @@ const SPECIAL_VOUCHERS = {
 };
 
 function loadPromos() {
+  if (Array.isArray(state.promos) && state.promos.length) return state.promos;
   try {
     const raw = JSON.parse(localStorage.getItem(PROMOS_KEY) || "null");
     if (Array.isArray(raw) && raw.length) return raw;
@@ -1758,6 +1807,11 @@ function savePromos(list) {
 function loyaltyKey() { return "ssev_loyalty_" + (state.user ? state.user.id : "guest"); }
 function getLoyalty() {
   const def = { bonusPoints: 0, spentPoints: 0, checkinDates: [], claimedVouchers: ["CHAOBAN"], usedVouchers: [], giftDate: "", refUsed: false, feedbackSent: false, feedbackRewarded: false, selectedVoucher: "" };
+  if (state.loyalty && typeof state.loyalty === "object") {
+    const merged = { ...def, ...state.loyalty };
+    if (merged.selectedVoucher && !state.selectedVoucher) state.selectedVoucher = merged.selectedVoucher;
+    return merged;
+  }
   try {
     const parsed = JSON.parse(localStorage.getItem(loyaltyKey()) || "null");
     if (parsed && typeof parsed === "object") {
@@ -1768,8 +1822,21 @@ function getLoyalty() {
   } catch (_) {}
   return def;
 }
-function saveLoyalty(obj) {
+async function saveLoyalty(obj) {
+  state.loyalty = { ...obj };
   try { localStorage.setItem(loyaltyKey(), JSON.stringify(obj)); } catch (_) {}
+  if (!state.token) return;
+  state.savingLoyalty = (state.savingLoyalty || 0) + 1;
+  try {
+    const res = await apiFetch("/api/loyalty/me", { method: "PUT", body: JSON.stringify(obj) });
+    if (res && res.loyalty) {
+      state.loyalty = res.loyalty;
+      try { localStorage.setItem(loyaltyKey(), JSON.stringify(res.loyalty)); } catch (_) {}
+    }
+  } catch (_) {
+  } finally {
+    state.savingLoyalty = Math.max(0, (state.savingLoyalty || 1) - 1);
+  }
 }
 function saveLoyaltySelected(code) {
   const l = getLoyalty(); l.selectedVoucher = code || ""; saveLoyalty(l);
@@ -1810,13 +1877,13 @@ function pickSwapVoucher(code) {
   saveLoyaltySelected(state.selectedVoucher);
   renderPage();
 }
-function markVoucherUsed(code) {
+async function markVoucherUsed(code) {
   const c = String(code || "").trim().toUpperCase();
   if (!c) return;
   const l = getLoyalty();
   if (!l.usedVouchers.includes(c)) l.usedVouchers.push(c);
   l.selectedVoucher = "";
-  saveLoyalty(l);
+  await saveLoyalty(l);
 }
 function homePromoStrip() {
   const info = memberTierInfo(), avail = availableUserVouchers(), l = getLoyalty();
@@ -1866,7 +1933,7 @@ async function openDailyGift() {
     l.bonusPoints += 25;
     title = "Tặng +25 điểm Tri ân!"; desc = "Điểm đã được cộng vào tài khoản để lên hạng & đổi quà.";
   }
-  saveLoyalty(l);
+  await saveLoyalty(l);
   await refreshCore({ render: false });
   renderChrome(); renderPage();
   openModal(`<div class="modal-center"><div class="success-ic" style="font-size:34px">🎁</div><h3>${title}</h3>
@@ -1915,7 +1982,7 @@ async function redeemReward(kind) {
   if (kind === "topup15") {
     try {
       await post("/api/wallet/topup", { amount_vnd: 15000, payment_method: "LOYALTY_REWARD" });
-      saveLoyalty(l);
+      await saveLoyalty(l);
       toast("Đổi 50 điểm thành công! Đã cộng +15.000đ vào ví", "success", 4500);
       await refreshCore();
     } catch (e) { toast(e.message, "error"); }
@@ -1924,7 +1991,7 @@ async function redeemReward(kind) {
   const code = kind === "v10" ? "QUADIEM10" : "QUADIEM25";
   if (!l.claimedVouchers.includes(code)) l.claimedVouchers.push(code);
   else l.usedVouchers = l.usedVouchers.filter((x) => x !== code);
-  saveLoyalty(l);
+  await saveLoyalty(l);
   toast(`Đã đổi ${cost} điểm lấy Voucher ${code}!`, "success", 4500);
   renderPage();
 }
@@ -1943,7 +2010,7 @@ async function claimReferral() {
   try {
     await post("/api/wallet/topup", { amount_vnd: 20000, payment_method: "REFERRAL_BONUS" });
     l.refUsed = true; l.bonusPoints = (l.bonusPoints || 0) + 20;
-    saveLoyalty(l);
+    await saveLoyalty(l);
     toast("Nhận thành công +20.000đ vào ví & +20 điểm Tri ân!", "success", 5000);
     await refreshCore();
   } catch (e) { toast(e.message, "error"); }
@@ -1979,14 +2046,15 @@ async function adminCreatePromo(ev) {
   const val = parseInt($("prVal").value, 10) || 0;
   const max = parseInt($("prMax").value, 10) || val;
   if (code.length < 3 || !title || val <= 0) return toast("Vui lòng nhập đầy đủ mã, tiêu đề và mức giảm hợp lệ", "warn");
-  const promos = loadPromos().filter((p) => p.code !== code);
-  promos.unshift({ code, title, desc: type === "pct" ? `Giảm ${val}% tối đa ${fmtVnd(max)} khi đổi pin` : `Giảm trực tiếp ${fmtVnd(val)} cho mọi lượt đổi pin`, type, value: val, max: type === "pct" ? max : val, tag: "Mới", builtin: false });
-  savePromos(promos);
-  if ($("prSendNotice") && $("prSendNotice").checked) {
-    try { await post("/api/notices", { title: `🎁 Ưu đãi mới: ${code}`, message: `${title} — Nhập mã ${code} tại mục Ưu đãi & Tri ân!`, level: "info", station_code: "PROMO" }); await refreshNotices(); } catch (_) {}
-  }
-  toast(`Đã phát hành mã ưu đãi ${code}`, "success");
-  renderPage();
+  const desc = type === "pct" ? `Giảm ${val}% tối đa ${fmtVnd(max)} khi đổi pin` : `Giảm trực tiếp ${fmtVnd(val)} cho mọi lượt đổi pin`;
+  try {
+    await post("/api/promos", { code, title, desc, type, value: val, max: type === "pct" ? max : val, tag: "Mới" });
+    if ($("prSendNotice") && $("prSendNotice").checked) {
+      try { await post("/api/notices", { title: `🎁 Ưu đãi mới: ${code}`, message: `${title} — Nhập mã ${code} tại mục Ưu đãi & Tri ân!`, level: "info", station_code: "PROMO" }); } catch (_) {}
+    }
+    toast(`Đã phát hành mã ưu đãi ${code}`, "success");
+    await refreshCore();
+  } catch (e) { toast(e.message, "error"); }
 }
 async function adminBroadcastPromo(code) {
   const p = findPromoByCode(code); if (!p) return;
@@ -1996,10 +2064,12 @@ async function adminBroadcastPromo(code) {
     await refreshCore();
   } catch (e) { toast(e.message, "error"); }
 }
-function adminDeletePromo(code) {
-  savePromos(loadPromos().filter((p) => p.code !== code));
-  toast(`Đã gỡ mã ${code}`, "info");
-  renderPage();
+async function adminDeletePromo(code) {
+  try {
+    await apiFetch(`/api/promos/${encodeURIComponent(code)}`, { method: "DELETE" });
+    toast(`Đã gỡ mã ${code}`, "info");
+    await refreshCore();
+  } catch (e) { toast(e.message, "error"); }
 }
 
 PAGES.rewards = () => {
@@ -2161,12 +2231,12 @@ PAGES.rewards = () => {
 
 /* ---------------------------- TÀI KHOẢN ---------------------------- */
 PAGES.profile = () => {
-  const u = state.user, bio = getBio(), st = state.stats || {};
+  const u = state.user, bio = getBio(), st = state.stats || {}, mi = memberTierInfo();
   const row = (ic, color, title, sub, end) => `<div class="setting-row"><div class="sr-ic ${color}">${icon(ic)}</div><div class="sr-main"><b>${title}</b><span>${sub}</span></div>${end}</div>`;
   return `<div class="grid-2"><div class="stack">
     <div class="card"><div class="profile-head"><div class="avatar lg">${esc(initials(u.full_name))}</div><div><h2>${esc(u.full_name)}</h2><div class="sub">${esc(u.email || "Chưa có Gmail")} · ${esc(u.phone || "")}</div>
-      <div style="display:flex;gap:6px;margin-top:8px"><span class="badge ${isAdmin() ? "b-violet" : "b-green"}">${isAdmin() ? "Quản trị viên NOC" : "Khách hàng"}</span>${isAdmin() ? "" : `<span class="badge b-warn">${icon("star")} ${esc(st.tier || "Đồng")}</span>`}</div></div></div>
-      <div class="metric-list mt" style="grid-template-columns:repeat(3,1fr)"><div class="metric"><span>Lượt đổi</span><b>${st.total_swaps || 0}</b></div><div class="metric"><span>Điểm</span><b>${st.points || 0}</b></div><div class="metric"><span>Thẻ RFID</span><b style="font-size:12px">${esc(u.rfid_uid || "—")}</b></div></div></div>
+      <div style="display:flex;gap:6px;margin-top:8px"><span class="badge ${isAdmin() ? "b-violet" : "b-green"}">${isAdmin() ? "Quản trị viên NOC" : "Khách hàng"}</span>${isAdmin() ? "" : `<span class="badge b-warn">${icon("star")} ${esc(mi.tier)}</span>`}</div></div></div>
+      <div class="metric-list mt" style="grid-template-columns:repeat(3,1fr)"><div class="metric"><span>Lượt đổi</span><b>${st.total_swaps || 0}</b></div><div class="metric"><span>Điểm</span><b>${mi.points}</b></div><div class="metric"><span>Thẻ RFID</span><b style="font-size:12px">${esc(u.rfid_uid || "—")}</b></div></div></div>
     <div class="card"><div class="card-head"><h3>Thông tin cá nhân</h3></div><form onsubmit="saveProfile(event)">
       <label class="field"><span>Họ và tên</span><div class="input-wrap"><input id="pfName" value="${esc(u.full_name)}" required></div></label>
       <div class="grid-2" style="gap:12px"><label class="field"><span>Số điện thoại</span><div class="input-wrap"><input id="pfPhone" value="${esc(u.phone || "")}"></div></label><label class="field"><span>Biển số xe</span><div class="input-wrap"><input id="pfPlate" value="${esc(u.vehicle_plate || "")}"></div></label></div>
@@ -2186,6 +2256,7 @@ PAGES.profile = () => {
       ${isAdmin() ? row("user", "b-green", "Khách hàng &amp; Doanh thu", "Quản lý tài khoản khách, cộng ví, xem đánh giá", `<button class="btn btn-sm btn-ghost" onclick="go('customers')">Mở</button>`)
         : row("battery", "b-green", "Pin của tôi (BMS)", "Theo dõi sức khỏe SoH, nhiệt độ &amp; lệch cell", `<button class="btn btn-sm btn-ghost" onclick="go('battery')">Xem</button>`) + row("star", "b-warn", "Góp ý &amp; Đánh giá", "Gửi phản hồi chấm sao để cải thiện ứng dụng", `<button class="btn btn-sm btn-ghost" onclick="go('feedback')">Gửi</button>`)}
       ${row("help", "b-gray", "Hotline 24/7", "1900 6868 — hỗ trợ sự cố đổi pin", "")}
+      ${row("bolt", API_BASE || !window.__DEMO__ ? "b-green" : "b-blue", API_BASE || !window.__DEMO__ ? "Đồng bộ máy chủ thực" : "Chế độ Demo cục bộ", API_BASE ? "Máy chủ: " + esc(API_BASE) : !window.__DEMO__ ? "Dữ liệu đồng bộ trực tiếp với máy chủ trung tâm" : "Dữ liệu đang lưu tại trình duyệt của bạn", "")}
       <button class="btn btn-danger btn-block mt" onclick="logout()">${icon("logout")} Đăng xuất</button></div></div></div>`;
 };
 async function saveProfile(ev) {

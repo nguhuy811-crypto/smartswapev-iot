@@ -10,6 +10,7 @@ class BatteryTelemetryRepository:
 
     def __init__(self, db: Database):
         self.db = db
+        self._insert_count = 0
 
     def list_batteries(self) -> list[dict]:
         with self.db.lock:
@@ -110,6 +111,21 @@ class BatteryTelemetryRepository:
                     utc_now_iso(),
                 ),
             )
+            self._insert_count += 1
+            if self._insert_count % 200 == 0:
+                self.db.conn.execute(
+                    """
+                    DELETE FROM bms_telemetry
+                    WHERE station_id = ?
+                      AND id NOT IN (
+                          SELECT id FROM bms_telemetry
+                          WHERE station_id = ?
+                          ORDER BY id DESC
+                          LIMIT 1200
+                      )
+                    """,
+                    (station_id, station_id),
+                )
 
     def get_station_telemetry_history(self, station_id: int, limit: int = 40) -> list[dict]:
         with self.db.lock:

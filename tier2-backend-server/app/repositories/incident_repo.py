@@ -122,6 +122,155 @@ class IncidentRepository:
                                        (utc_now_iso(), incident_id))
             return cur.rowcount
 
+    def end_notices_for_station(
+        self, station_code: str, sources: tuple[str, ...] = ("INCIDENT", "SCENARIO")
+    ) -> int:
+        placeholders = ",".join("?" for _ in sources)
+        with self.db.lock:
+            cur = self.db.conn.execute(
+                f"UPDATE notices SET active = 0, ended_at = ? "
+                f"WHERE station_code = ? AND source IN ({placeholders}) AND active = 1",
+                (utc_now_iso(), station_code, *sources),
+            )
+            return cur.rowcount
+
+    # ---- promos (khuyến mãi & tri ân đồng bộ toàn hệ thống) ----
+    @staticmethod
+    def _promo(r) -> dict:
+        return {
+            "code": r["code"],
+            "title": r["title"],
+            "desc": r["description"],
+            "type": r["promo_type"],
+            "value": int(r["value"]),
+            "max": int(r["max_discount_vnd"]),
+            "tag": r["tag"],
+            "builtin": bool(r["builtin"]),
+            "created_at": r["created_at"],
+        }
+
+    def list_promos(self) -> list[dict]:
+        with self.db.lock:
+            rows = self.db.conn.execute(
+                "SELECT * FROM promos ORDER BY builtin ASC, created_at DESC"
+            ).fetchall()
+            return [self._promo(r) for r in rows]
+
+    def get_promo(self, code: str) -> dict | None:
+        clean = (code or "").strip().upper()
+        if not clean:
+            return None
+        with self.db.lock:
+            r = self.db.conn.execute("SELECT * FROM promos WHERE code = ?", (clean,)).fetchone()
+            return self._promo(r) if r else None
+
+    def upsert_promo(
+        self,
+        code: str,
+        title: str,
+        desc: str,
+        promo_type: str,
+        value: int,
+        max_val: int,
+        tag: str = "Mới",
+        builtin: bool = False,
+    ) -> dict:
+        clean = code.strip().upper()
+        now = utc_now_iso()
+        with self.db.lock:
+            self.db.conn.execute(
+                """
+                INSERT INTO promos (
+                    code, title, description, promo_type, value, max_discount_vnd, tag, builtin, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(code) DO UPDATE SET
+                    title = excluded.title,
+                    description = excluded.description,
+                    promo_type = excluded.promo_type,
+                    value = excluded.value,
+                    max_discount_vnd = excluded.max_discount_vnd,
+                    tag = excluded.tag,
+                    created_at = excluded.created_at
+                """,
+                (clean, title, desc, promo_type, int(value), int(max_val), tag, 1 if builtin else 0, now),
+            )
+            return self.get_promo(clean)
+
+    def delete_promo(self, code: str) -> bool:
+        clean = (code or "").strip().upper()
+        with self.db.lock:
+            cur = self.db.conn.execute("DELETE FROM promos WHERE code = ?", (clean,))
+            return cur.rowcount > 0
+
+    # ---- user loyalty (điểm danh, điểm thưởng, voucher cá nhân đồng bộ theo user) ----
+    @staticmethod
+    def _default_loyalty() -> dict:
+        return {
+            "bonusPoints": 0,
+            "spentPoints": 0,
+            "checkinDates": [],
+            "claimedVouchers": ["CHAOBAN"],
+            "usedVouchers": [],
+            "giftDate": "",
+            "refUsed": False,
+            "feedbackSent": False,
+            "feedbackRewarded": False,
+            "selectedVoucher": "",
+        }
+
+    def get_loyalty(self, user_id: int) -> dict:
+        base = self._default_loyalty()
+        with self.db.lock:
+            r = self.db.conn.execute(
+                "SELECT state_json FROM user_loyalty WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            if r:
+                try:
+                    loaded = json.loads(r["state_json"])
+                    if isinstance(loaded, dict):
+                        base.update(loaded)
+                except Exception:
+                    pass
+        return base
+
+    def save_loyalty(self, user_id: int, data: dict) -> dict:
+        clean = self._default_loyalty()
+        if isinstance(data, dict):
+            clean["bonusPoints"] = max(0, int(data.get("bonusPoints", 0) or 0))
+            clean["spentPoints"] = max(0, int(data.get("spentPoints", 0) or 0))
+            clean["checkinDates"] = [
+                str(x)[:20] for x in (data.get("checkinDates") or [])[:366] if isinstance(x, str)
+            ]
+            clean["claimedVouchers"] = [
+                str(x).strip().upper()[:24]
+                for x in (data.get("claimedVouchers") or ["CHAOBAN"])[:60]
+                if str(x).strip()
+            ]
+            clean["usedVouchers"] = [
+                str(x).strip().upper()[:24]
+                for x in (data.get("usedVouchers") or [])[:60]
+                if str(x).strip()
+            ]
+            clean["giftDate"] = str(data.get("giftDate") or "")[:20]
+            clean["refUsed"] = bool(data.get("refUsed", False))
+            clean["feedbackSent"] = bool(data.get("feedbackSent", False))
+            clean["feedbackRewarded"] = bool(data.get("feedbackRewarded", False))
+            clean["selectedVoucher"] = str(data.get("selectedVoucher") or "").strip().upper()[:24]
+
+        now = utc_now_iso()
+        with self.db.lock:
+            self.db.conn.execute(
+                """
+                INSERT INTO user_loyalty (user_id, state_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    state_json = excluded.state_json,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, json.dumps(clean, ensure_ascii=False), now),
+            )
+        return clean
+
     # ---- feedback (góp ý & đánh giá của người dùng thử) ----
     def create_feedback(self, user_id: int, rating: int, category: str, comment: str) -> dict:
         with self.db.lock:

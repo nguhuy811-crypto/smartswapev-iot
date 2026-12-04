@@ -150,6 +150,18 @@ class AlertCommandRepository:
             )
             return cur.rowcount
 
+    def resolve_alerts_for_station(self, station_id: int, user_id: int | None) -> int:
+        with self.db.lock:
+            cur = self.db.conn.execute(
+                """
+                UPDATE alerts
+                SET status = 'RESOLVED', resolved_by = ?, resolved_at = ?
+                WHERE station_id = ? AND status IN ('OPEN', 'ACKNOWLEDGED')
+                """,
+                (user_id, utc_now_iso(), station_id),
+            )
+            return cur.rowcount
+
     def create_command(
         self,
         station_id: int,

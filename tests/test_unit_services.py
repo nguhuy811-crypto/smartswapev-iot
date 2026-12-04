@@ -409,6 +409,52 @@ class TestSmartSwapServices(unittest.TestCase):
         self.assertEqual(r1["wallet_balance_vnd"], before + 30000)
         self.assertEqual(r1["active_battery_uid"], "BAT-LFP-011")
 
+    def test_promos_loyalty_telemetry_prune_and_reset_alarm_cleanup(self) -> None:
+        admin = self.app.user_repo.get_by_username("admin")
+        rider = self.app.user_repo.get_by_username("rider01")
+
+        # 1. Built-in promos seeded + custom promo CRUD
+        promos = self.app.incident_repo.list_promos()
+        codes = {p["code"] for p in promos}
+        self.assertTrue({"CHAOBAN", "XANH2026", "TRIAN50", "GIOCAO"}.issubset(codes))
+        created = self.app.incident_repo.upsert_promo(
+            "TESTVIP", "VIP 25k", "Giảm 25.000đ", "fixed", 25000, 25000, tag="VIP"
+        )
+        self.assertEqual(created["code"], "TESTVIP")
+        self.assertFalse(created["builtin"])
+        self.assertTrue(self.app.incident_repo.delete_promo("TESTVIP"))
+        self.assertIsNone(self.app.incident_repo.get_promo("TESTVIP"))
+
+        # 2. User loyalty persistence
+        l0 = self.app.incident_repo.get_loyalty(rider["id"])
+        self.assertEqual(l0["bonusPoints"], 0)
+        l0["bonusPoints"] = 35
+        l0["claimedVouchers"].append("GOPY15")
+        l0["feedbackRewarded"] = True
+        self.app.incident_repo.save_loyalty(rider["id"], l0)
+        l1 = self.app.incident_repo.get_loyalty(rider["id"])
+        self.assertEqual(l1["bonusPoints"], 35)
+        self.assertIn("GOPY15", l1["claimedVouchers"])
+        self.assertTrue(l1["feedbackRewarded"])
+
+        # 3. RESET_ALARM resolves open station alerts
+        self.app.iot_service.ingest_telemetry("STN-HUST-01", "KEY-HUST-01", {
+            "cabinet_temp_c": 64.0, "smoke_ppm": 450.0,
+            "slots": [{"slot_number": 4, "slot_temp_c": 67.0, "soc": 74.0, "soh": 68.0, "cell_delta_mv": 185.0}],
+        })
+        self.assertTrue(any(a["station_code"] == "STN-HUST-01" and a["status"] == "OPEN" for a in self.app.alert_cmd_repo.list_alerts()))
+        res = self.app.iot_service.admin_control_station("STN-HUST-01", admin, {"action": "RESET_ALARM"})
+        self.assertEqual(res["station"]["status"], "ONLINE")
+        self.assertEqual(res["station"]["cabinet_temp_c"], 29.0)
+        self.assertFalse(any(a["station_code"] == "STN-HUST-01" and a["status"] != "RESOLVED" for a in self.app.alert_cmd_repo.list_alerts()))
+
+        # 4. BMS telemetry pruning bounds rows
+        self.app.battery_repo._insert_count = 199
+        for _ in range(1300):
+            self.app.battery_repo.insert_telemetry(station_id=1, cabinet_temp_c=29.0, smoke_ppm=16.0)
+        cnt = self.app.db.conn.execute("SELECT COUNT(*) AS c FROM bms_telemetry WHERE station_id = 1").fetchone()["c"]
+        self.assertLessEqual(cnt, 1400)
+
 
 if __name__ == "__main__":
     unittest.main()

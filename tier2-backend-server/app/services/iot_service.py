@@ -412,19 +412,31 @@ class IoTService:
                 self.station_repo.update_station_state(
                     station_id,
                     status=StationStatus.ONLINE.value,
+                    cabinet_temp_c=29.0,
+                    smoke_ppm=16.0,
                     fire_suppression_on=False,
                     buzzer_on=False,
                     fan_on=False,
                 )
                 for s in self.station_repo.list_slots_for_station(station_id):
-                    if s["status"] in (SlotStatus.QUARANTINE.value, SlotStatus.FAULT.value):
-                        if s["battery_id"]:
-                            self.battery_repo.update_battery(s["battery_id"], bms_status=BMSStatus.OK.value)
-                            bat = self.battery_repo.get_by_id(s["battery_id"])
+                    if s["battery_id"]:
+                        bat = self.battery_repo.get_by_id(s["battery_id"])
+                        restored_soh = max(float(bat["soh"]), 92.0) if bat else 95.0
+                        self.battery_repo.update_battery(
+                            s["battery_id"],
+                            bms_status=BMSStatus.OK.value,
+                            cell_delta_mv=14.0,
+                            soh=restored_soh,
+                            temp_c=29.0,
+                        )
+                        if s["status"] in (SlotStatus.QUARANTINE.value, SlotStatus.FAULT.value):
                             restored = SlotStatus.READY.value if bat and bat["soc"] >= 90 else SlotStatus.CHARGING.value
-                            self.station_repo.update_slot(s["id"], status=restored)
+                            self.station_repo.update_slot(s["id"], status=restored, slot_temp_c=29.0, lock_engaged=True)
                         else:
-                            self.station_repo.update_slot(s["id"], status=SlotStatus.EMPTY.value)
+                            self.station_repo.update_slot(s["id"], slot_temp_c=29.0)
+                    elif s["status"] in (SlotStatus.QUARANTINE.value, SlotStatus.FAULT.value):
+                        self.station_repo.update_slot(s["id"], status=SlotStatus.EMPTY.value, slot_temp_c=29.0, charger_on=False, lock_engaged=True)
+                self.alert_cmd_repo.resolve_alerts_for_station(station_id, actor["id"])
                 cmd = self.alert_cmd_repo.create_command(
                     station_id, CommandType.RESET_ALARM.value, payload={}, issued_by=actor["username"],
                 )

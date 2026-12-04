@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -401,6 +402,82 @@ class TestThreeTiersEndToEnd(unittest.TestCase):
         self.assertEqual(res["summary"]["avg"], 5)
         self.assertEqual(res["feedback"][0]["comment"], "Giao diện rất đẹp")
         self.assertEqual(res["feedback"][0]["full_name"], guest["user"]["full_name"])
+
+    def test_e2e_promos_loyalty_sim_proxy_and_cors(self) -> None:
+        t3 = self.tier3_url
+        _, rider = http_json(f"{t3}/api/auth/login", "POST", {"identifier": "0912345678", "password": "rider123"})
+        rtok = rider["token"]
+        _, admin = http_json(f"{t3}/api/auth/login", "POST", {"identifier": "admin@gmail.com", "password": "admin"})
+        atok = admin["token"]
+
+        # 1. GET /api/promos works & CORS headers + SSE buffering header are present
+        conn = http.client.HTTPConnection("127.0.0.1", self.tier3_port, timeout=5)
+        conn.request("GET", "/api/promos")
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.getheader("Access-Control-Allow-Origin"), "*")
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.tier3_port, timeout=5)
+        conn.request("GET", "/api/stream")
+        sresp = conn.getresponse()
+        self.assertEqual(sresp.status, 200)
+        self.assertEqual(sresp.getheader("Access-Control-Allow-Origin"), "*")
+        self.assertEqual(sresp.getheader("X-Accel-Buffering"), "no")
+        conn.close()
+
+        # 2. Admin creates & deletes custom promo; Rider forbidden; cannot delete builtin
+        status, _ = http_json(f"{t3}/api/promos", "POST", {"code": "HACK", "title": "x", "type": "fixed", "value": 5000}, rtok)
+        self.assertEqual(status, 403)
+        status, created = http_json(
+            f"{t3}/api/promos", "POST", {"code": "TETVIP26", "title": "Tết VIP", "type": "fixed", "value": 15000}, atok
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(created["promo"]["code"], "TETVIP26")
+
+        status, plist = http_json(f"{t3}/api/promos", token=rtok)
+        self.assertEqual(status, 200)
+        self.assertTrue(any(p["code"] == "TETVIP26" for p in plist["promos"]))
+
+        status, _ = http_json(f"{t3}/api/promos/CHAOBAN", "DELETE", token=atok)
+        self.assertEqual(status, 400)
+        status, _ = http_json(f"{t3}/api/promos/TETVIP26", "DELETE", token=rtok)
+        self.assertEqual(status, 403)
+        status, del_res = http_json(f"{t3}/api/promos/TETVIP26", "DELETE", token=atok)
+        self.assertEqual(status, 200)
+        self.assertTrue(del_res["deleted"])
+
+        # 3. Loyalty sync per user across requests
+        status, l1 = http_json(f"{t3}/api/loyalty/me", "PUT", {"bonusPoints": 20, "claimedVouchers": ["CHAOBAN", "GOPY15"], "feedbackRewarded": True}, rtok)
+        self.assertEqual(status, 200)
+        status, l2 = http_json(f"{t3}/api/loyalty/me", token=rtok)
+        self.assertEqual(status, 200)
+        self.assertEqual(l2["loyalty"]["bonusPoints"], 20)
+        self.assertIn("GOPY15", l2["loyalty"]["claimedVouchers"])
+
+        # 4. /api/admin/sim allowed for ADMIN, blocked for RIDER, triggers Tier 1 & clears cleanly on normal
+        prev_sim = os.environ.get("SMARTSWAP_SIM_URL")
+        os.environ["SMARTSWAP_SIM_URL"] = self.tier1_url
+        try:
+            status, _ = http_json(f"{t3}/api/admin/sim", "POST", {"station_code": "STN-HUST-01", "scenario": "thermal_runaway"}, rtok)
+            self.assertEqual(status, 403)
+            status, sim_res = http_json(f"{t3}/api/admin/sim", "POST", {"station_code": "STN-HUST-01", "scenario": "thermal_runaway", "slot_number": 4}, atok)
+            self.assertEqual(status, 200)
+            _, sts = http_json(f"{t3}/api/stations", token=atok)
+            hust = next(s for s in sts["stations"] if s["station_code"] == "STN-HUST-01")
+            self.assertEqual(hust["status"], "EMERGENCY")
+
+            status, norm_res = http_json(f"{t3}/api/admin/sim", "POST", {"station_code": "STN-HUST-01", "scenario": "normal", "slot_number": 4}, atok)
+            self.assertEqual(status, 200)
+            _, sts2 = http_json(f"{t3}/api/stations", token=atok)
+            hust2 = next(s for s in sts2["stations"] if s["station_code"] == "STN-HUST-01")
+            self.assertEqual(hust2["status"], "ONLINE")
+        finally:
+            if prev_sim is None:
+                os.environ.pop("SMARTSWAP_SIM_URL", None)
+            else:
+                os.environ["SMARTSWAP_SIM_URL"] = prev_sim
 
 
 if __name__ == "__main__":

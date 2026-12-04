@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
@@ -138,6 +139,16 @@ def make_handler(container: AppContainer):
             except Exception as exc:
                 self._send_json(500, {"error": f"Lỗi máy chủ nội bộ: {exc}", "code": "INTERNAL_ERROR"})
 
+        def do_DELETE(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/") or "/"
+            try:
+                self._dispatch_delete(path)
+            except AppError as exc:
+                self._send_json(exc.status_code, {"error": exc.message, "code": exc.code})
+            except Exception as exc:
+                self._send_json(500, {"error": f"Lỗi máy chủ nội bộ: {exc}", "code": "INTERNAL_ERROR"})
+
         def _dispatch_get(self, path: str, qs: dict) -> None:
             if path in ("/", "/api/docs"):
                 self._send_html(200, API_DOCS_HTML)
@@ -250,6 +261,15 @@ def make_handler(container: AppContainer):
                 self._send_json(200, {"notices": container.incident_repo.list_notices(active_only=not all_flag)})
                 return
 
+            if path == "/api/promos":
+                self._send_json(200, {"promos": container.incident_repo.list_promos()})
+                return
+
+            if path == "/api/loyalty/me":
+                user = self._require_auth()
+                self._send_json(200, {"loyalty": container.incident_repo.get_loyalty(user["id"])})
+                return
+
             if path == "/api/feedback":
                 self._require_auth(roles=("ADMIN",))
                 items = container.incident_repo.list_feedback()
@@ -322,6 +342,49 @@ def make_handler(container: AppContainer):
                     str(body.get("level", "info")), body.get("station_code") or None,
                 )
                 self._send_json(201, {"notice": n})
+                return
+
+            if path == "/api/promos":
+                user = self._require_auth(roles=("ADMIN",))
+                code = re.sub(r"[^A-Z0-9_-]", "", str(body.get("code", "")).strip().upper())
+                title = str(body.get("title", "")).strip()
+                ptype = str(body.get("type", "fixed")).strip().lower()
+                try:
+                    val = int(body.get("value", 0))
+                except (TypeError, ValueError):
+                    val = 0
+                try:
+                    max_val = int(body.get("max") or val)
+                except (TypeError, ValueError):
+                    max_val = val
+                if len(code) < 3 or len(code) > 24 or not title or val <= 0 or ptype not in ("fixed", "pct"):
+                    raise AppError("Vui lòng nhập mã (>=3 ký tự), tiêu đề và mức giảm hợp lệ", 400, "INVALID_PROMO")
+                if ptype == "fixed":
+                    max_val = val
+                else:
+                    max_val = max(1, max_val)
+                desc = str(body.get("desc", "")).strip() or (
+                    f"Giảm {val}% tối đa {max_val:,} đ khi đổi pin".replace(",", ".")
+                    if ptype == "pct"
+                    else f"Giảm trực tiếp {val:,} đ cho mọi lượt đổi pin".replace(",", ".")
+                )
+                existing = container.incident_repo.get_promo(code)
+                promo = container.incident_repo.upsert_promo(
+                    code=code,
+                    title=title,
+                    desc=desc,
+                    promo_type=ptype,
+                    value=val,
+                    max_val=max_val,
+                    tag=str(body.get("tag", "Mới"))[:20] or "Mới",
+                    builtin=bool(existing and existing.get("builtin")),
+                )
+                container.alert_cmd_repo.add_audit_log(
+                    "CREATE_PROMO", "PROMO", code, {"title": title, "type": ptype, "value": val},
+                    user["id"], user["username"],
+                )
+                container.sse_broker.publish("promos", {"code": code})
+                self._send_json(201, {"promo": promo})
                 return
 
             if path.startswith("/api/notices/") and path.endswith("/end"):
@@ -487,6 +550,9 @@ def make_handler(container: AppContainer):
                 user = self._require_auth(roles=("ADMIN",))
                 station_code = path[len("/api/stations/") : -len("/control")]
                 res = container.iot_service.admin_control_station(station_code, user, body)
+                if str(body.get("action", "")).upper().strip() == "RESET_ALARM":
+                    if container.incident_repo.end_notices_for_station(station_code):
+                        container.sse_broker.publish("notices", {"station_code": station_code})
                 self._send_json(200, res)
                 return
 
@@ -574,6 +640,12 @@ def make_handler(container: AppContainer):
                 self._send_json(200, {"auto_resolve_default": val})
                 return
 
+            if path == "/api/loyalty/me":
+                user = self._require_auth()
+                saved = container.incident_repo.save_loyalty(user["id"], body)
+                self._send_json(200, {"loyalty": saved})
+                return
+
             if path == "/api/users/me":
                 user = self._require_auth()
                 updated = container.auth_service.update_profile(user, body)
@@ -600,6 +672,25 @@ def make_handler(container: AppContainer):
                 return
 
             raise AppError(f"Endpoint PUT {path} không tồn tại", 404, "NOT_FOUND")
+
+        def _dispatch_delete(self, path: str) -> None:
+            if path.startswith("/api/promos/"):
+                user = self._require_auth(roles=("ADMIN",))
+                code = path[len("/api/promos/") :].strip().upper()
+                promo = container.incident_repo.get_promo(code)
+                if not promo:
+                    raise AppError(f"Không tìm thấy mã ưu đãi {code}", 404, "PROMO_NOT_FOUND")
+                if promo.get("builtin"):
+                    raise AppError("Không thể xóa mã mặc định của hệ thống", 400, "CANNOT_DELETE_BUILTIN_PROMO")
+                container.incident_repo.delete_promo(code)
+                container.alert_cmd_repo.add_audit_log(
+                    "DELETE_PROMO", "PROMO", code, {}, user["id"], user["username"]
+                )
+                container.sse_broker.publish("promos", {"code": code, "deleted": True})
+                self._send_json(200, {"deleted": True, "code": code})
+                return
+
+            raise AppError(f"Endpoint DELETE {path} không tồn tại", 404, "NOT_FOUND")
 
         def _build_user_stats(self, user: dict) -> dict:
             today = datetime.now(timezone.utc).date()
@@ -630,6 +721,7 @@ def make_handler(container: AppContainer):
             self._send_cors_headers()
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
             self.send_header("Connection", "keep-alive")
             self.end_headers()
 
