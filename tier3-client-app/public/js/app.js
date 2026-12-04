@@ -594,10 +594,16 @@ async function refreshNotices() {
   try { state.notices = (await apiFetch("/api/notices")).notices || []; } catch (_) {}
   renderNoticeBar();
 }
+function isPromoNotice(n) {
+  if (!n) return false;
+  const t = `${n.title || ""} ${n.message || ""}`;
+  return n.station_code === "PROMO" || /^[🎁🎉]/.test((n.title || "").trim()) || /Ưu đãi mới:|Tri ân khách hàng:/i.test(t);
+}
 function renderNoticeBar() {
   const el = $("noticeBar"); if (!el) return;
-  el.innerHTML = (state.notices || []).map((n) => `<div class="notice ${esc(n.level)}"><div class="nt-ic">${icon(n.level === "danger" ? "siren" : n.level === "warn" ? "alert" : "bell")}</div>
-    <div class="nt-main"><b>${esc(n.title)}</b><span>${esc(n.message)}</span><small>${esc(n.station_code || "Toàn hệ thống")} · ${timeAgo(n.created_at)}</small></div>
+  const list = (state.notices || []).filter((n) => !isPromoNotice(n) || state.page === "rewards");
+  el.innerHTML = list.map((n) => `<div class="notice ${esc(n.level)}"><div class="nt-ic">${icon(n.level === "danger" ? "siren" : n.level === "warn" ? "alert" : "bell")}</div>
+    <div class="nt-main"><b>${esc(n.title)}</b><span>${esc(n.message)}</span><small>${esc(n.station_code === "PROMO" ? "Ưu đãi & Tri ân" : (n.station_code || "Toàn hệ thống"))} · ${timeAgo(n.created_at)}</small></div>
     ${isAdmin() ? `<button class="btn btn-sm btn-ghost" onclick="endNotice(${n.id})">Kết thúc</button>` : ""}</div>`).join("");
 }
 function noticeComposer() {
@@ -1908,7 +1914,7 @@ async function adminCreatePromo(ev) {
   promos.unshift({ code, title, desc: type === "pct" ? `Giảm ${val}% tối đa ${fmtVnd(max)} khi đổi pin` : `Giảm trực tiếp ${fmtVnd(val)} cho mọi lượt đổi pin`, type, value: val, max: type === "pct" ? max : val, tag: "Mới", builtin: false });
   savePromos(promos);
   if ($("prSendNotice") && $("prSendNotice").checked) {
-    try { await post("/api/notices", { title: `🎁 Ưu đãi mới: ${code}`, message: `${title} — Nhập mã ${code} tại mục Ưu đãi & Tri ân!`, level: "info" }); await refreshNotices(); } catch (_) {}
+    try { await post("/api/notices", { title: `🎁 Ưu đãi mới: ${code}`, message: `${title} — Nhập mã ${code} tại mục Ưu đãi & Tri ân!`, level: "info", station_code: "PROMO" }); await refreshNotices(); } catch (_) {}
   }
   toast(`Đã phát hành mã ưu đãi ${code}`, "success");
   renderPage();
@@ -1916,7 +1922,7 @@ async function adminCreatePromo(ev) {
 async function adminBroadcastPromo(code) {
   const p = findPromoByCode(code); if (!p) return;
   try {
-    await post("/api/notices", { title: `🎉 Tri ân khách hàng: Mã ${p.code}`, message: `${p.title}. Vào mục Ưu đãi & Tri ân để nhận và dùng ngay!`, level: "info" });
+    await post("/api/notices", { title: `🎉 Tri ân khách hàng: Mã ${p.code}`, message: `${p.title}. Vào mục Ưu đãi & Tri ân để nhận và dùng ngay!`, level: "info", station_code: "PROMO" });
     toast(`Đã phát thông báo mã ${p.code} tới toàn bộ khách hàng`, "success");
     await refreshCore();
   } catch (e) { toast(e.message, "error"); }
@@ -1949,7 +1955,7 @@ PAGES.rewards = () => {
               <label class="field"><span>Mức giảm (VND hoặc %)</span><div class="input-wrap"><input id="prVal" type="number" value="15000" required></div></label>
               <label class="field"><span>Giảm tối đa (VND, nếu %)</span><div class="input-wrap"><input id="prMax" type="number" value="20000"></div></label>
             </div>
-            <label class="check-row" style="cursor:pointer"><input type="checkbox" id="prSendNotice" checked><span>Đồng thời phát thông báo banner tới toàn bộ khách hàng đang online</span></label>
+            <label class="check-row" style="cursor:pointer"><input type="checkbox" id="prSendNotice" checked><span>Hiển thị banner nổi bật trong mục Ưu đãi &amp; Tri ân</span></label>
             <button class="btn btn-primary btn-block">${icon("gift")} Phát hành mã ưu đãi</button>
           </form>
         </div>
