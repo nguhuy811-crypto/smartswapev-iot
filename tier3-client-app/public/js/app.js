@@ -1530,22 +1530,90 @@ PAGES.customers = () => `<div class="stack">${customersBase()}${feedbackAdmin()}
 PAGES.feedback = () => {
   if (isAdmin()) return feedbackAdmin();
   const cats = [["general", "Chung"], ["ui", "Giao diện"], ["swap", "Đổi pin"], ["wallet", "Ví & thanh toán"], ["bug", "Báo lỗi"]];
-  return `<div class="grid-2"><div class="card"><div class="card-head"><div><h3>Đánh giá ứng dụng</h3><div class="sub">Bạn thấy SmartSwapEV thế nào? Góp ý của bạn giúp nhóm cải thiện.</div></div></div>
+  const l = getLoyalty();
+  const hasGopy15 = (l.claimedVouchers || []).includes("GOPY15") && !(l.usedVouchers || []).includes("GOPY15");
+  const statusBanner = !l.feedbackRewarded
+    ? `<div class="notice" style="margin-bottom:14px;padding:12px 14px"><div class="nt-ic" style="width:36px;height:36px;border-radius:11px">${icon("gift")}</div>
+        <div class="nt-main"><b>Quà cảm ơn lần đầu</b><span>Đánh giá kèm nhận xét ≥ 10 ký tự nhận ngay <b>+20 điểm</b> &amp; <b>Voucher GOPY15 (-15.000đ)</b>; đánh giá ≥ 4★ chi tiết (≥ 15 ký tự) thưởng thêm <b>+10.000đ</b> vào ví!</span></div></div>`
+    : `<div class="notice" style="margin-bottom:14px;padding:12px 14px"><div class="nt-ic" style="width:36px;height:36px;border-radius:11px;background:var(--primary);color:#04141a">${icon("check")}</div>
+        <div class="nt-main"><b>Đã nhận gói thưởng lần đầu (GOPY15)</b><span>Tiếp tục gửi góp ý chất lượng (≥ 10 ký tự) để nhận thêm <b>+5 điểm Tri ân</b> mỗi lượt!</span></div>
+        ${hasGopy15 ? `<button class="btn btn-sm btn-primary" onclick="useVoucherNow('GOPY15')">Dùng mã GOPY15 →</button>` : `<button class="btn btn-sm btn-soft" onclick="go('rewards')">Xem kho ưu đãi →</button>`}</div>`;
+  return `<div class="grid-2"><div class="card"><div class="card-head"><div><h3>Đánh giá ứng dụng</h3><div class="sub">Bạn thấy SmartSwapEV thế nào? Góp ý của bạn giúp nhóm cải thiện.</div></div>
+      <span class="badge ${l.feedbackRewarded ? "b-green" : "b-warn"}">${l.feedbackRewarded ? "✔ Đã nhận thưởng" : "🎁 Có phần thưởng"}</span></div>
+    ${statusBanner}
     <div class="stars" id="fbStars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${state.fbRating >= n ? "on" : ""}" onclick="setFbRating(${n})">★</button>`).join("")}</div>
-    <label class="field" style="margin-top:14px"><span>Chủ đề</span><select class="select" id="fbCat">${cats.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
-    <label class="field"><span>Nội dung góp ý</span><textarea class="input" id="fbText" rows="5" placeholder="Ví dụ: Giao diện đẹp, nhưng màn hình đổi pin nên có hướng dẫn rõ hơn…"></textarea></label>
+    <label class="field" style="margin-top:14px"><span>Chủ đề</span><select class="select" id="fbCat">${cats.map(([k, l2]) => `<option value="${k}">${l2}</option>`).join("")}</select></label>
+    <label class="field"><span>Nội dung góp ý</span><textarea class="input" id="fbText" rows="5" placeholder="Viết nhận xét từ 10–15 ký tự trở lên để mở khóa đủ phần thưởng..."></textarea></label>
     <button class="btn btn-primary btn-block btn-lg" onclick="submitFeedback()">${icon("star")} Gửi đánh giá</button>
     <p class="small muted" style="margin:10px 0 0">Đánh giá kèm tên/SDT tài khoản của bạn sẽ được nhóm phát triển đọc để đánh giá đồ án.</p></div>
-    <div class="card"><h3 style="margin-bottom:10px">Bạn có thể thử gì?</h3><ol class="small" style="line-height:1.9;color:var(--text-2);padding-left:18px;margin:0">
-      <li>Tìm trạm gần nhất → <b>Đổi pin</b> → tạo mã QR → bấm “Quét & bắt đầu”.</li><li>Làm theo 5 bước: giả lập đặt pin cũ → lấy pin đầy → thanh toán tự động.</li>
-      <li>Nạp ví (mô phỏng), xem lịch sử, biểu đồ chi tiêu, tác động xanh.</li><li>Bật/tắt đăng nhập vân tay, đổi giao diện sáng/tối, xem dạng điện thoại.</li></ol></div></div>`;
+    <div class="stack">
+      <div class="card"><div class="card-head"><div><h3>Phần thưởng đánh giá</h3><div class="sub">Tặng tự động ngay khi góp ý hợp lệ</div></div><span class="badge b-green">Tức thì</span></div>
+        <div class="onboard-list">
+          <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "1"}</div><div class="is-main"><b>Chọn sao + nhận xét ≥ 10 ký tự</b><span class="small muted">Nhận +20 điểm Tri ân &amp; Voucher <code>GOPY15</code> giảm 15.000đ</span></div></div>
+          <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "2"}</div><div class="is-main"><b>Đánh giá ≥ 4★ + nhận xét ≥ 15 ký tự</b><span class="small muted">Thưởng thêm +10.000đ cộng thẳng vào ví SmartSwapEV</span></div></div>
+          <div class="ob-item"><div class="ob-dot">+</div><div class="is-main"><b>Những lần góp ý tiếp theo</b><span class="small muted">Nhận thêm +5 điểm Tri ân khi nhận xét ≥ 10 ký tự</span></div></div>
+        </div>
+      </div>
+      <div class="card"><h3 style="margin-bottom:10px">Bạn có thể thử gì?</h3><ol class="small" style="line-height:1.9;color:var(--text-2);padding-left:18px;margin:0">
+        <li>Tìm trạm gần nhất → <b>Đổi pin</b> → tạo mã QR → bấm “Quét &amp; bắt đầu”.</li><li>Làm theo 5 bước: giả lập đặt pin cũ → lấy pin đầy → thanh toán tự động.</li>
+        <li>Nạp ví (mô phỏng), xem lịch sử, biểu đồ chi tiêu, tác động xanh.</li><li>Bật/tắt đăng nhập vân tay, đổi giao diện sáng/tối, xem dạng điện thoại.</li></ol></div>
+    </div></div>`;
 };
 function setFbRating(n) { state.fbRating = n; document.querySelectorAll("#fbStars button").forEach((b, i) => b.classList.toggle("on", i < n)); }
 async function submitFeedback() {
   try {
-    await post("/api/feedback", { rating: state.fbRating, category: $("fbCat").value, comment: $("fbText").value });
-    const l = getLoyalty(); l.feedbackSent = true; saveLoyalty(l);
-    state.fbRating = 0; toast("Cảm ơn bạn đã góp ý! 💚", "success"); $("fbText").value = ""; renderPage();
+    const rating = state.fbRating;
+    const category = $("fbCat").value;
+    const comment = ($("fbText").value || "").trim();
+    await post("/api/feedback", { rating, category, comment });
+    const l = getLoyalty();
+    l.feedbackSent = true;
+
+    if (!l.feedbackRewarded && comment.length >= 10) {
+      l.feedbackRewarded = true;
+      l.bonusPoints = (l.bonusPoints || 0) + 20;
+      if (!l.claimedVouchers.includes("GOPY15")) l.claimedVouchers.push("GOPY15");
+      else l.usedVouchers = l.usedVouchers.filter((x) => x !== "GOPY15");
+
+      let bonusWallet = false;
+      if (rating >= 4 && comment.length >= 15) {
+        try {
+          await post("/api/wallet/topup", { amount_vnd: 10000, payment_method: "FEEDBACK_REWARD" });
+          bonusWallet = true;
+        } catch (_) {}
+      }
+      saveLoyalty(l);
+      state.fbRating = 0;
+      if ($("fbText")) $("fbText").value = "";
+      await refreshCore();
+      openModal(`<div class="modal-center"><div class="success-ic" style="font-size:34px">🎉</div><h3>🎉 Cảm ơn đánh giá của bạn!</h3>
+        <p class="muted" style="font-size:13.5px;line-height:1.55;margin-bottom:14px">Bạn vừa mở khóa gói quà cảm ơn thành công:</p>
+        <div class="onboard-list" style="text-align:left;margin-bottom:18px">
+          <div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>+20 điểm Tri ân</b><span class="small muted">Đã cộng vào thẻ thành viên của bạn</span></div></div>
+          <div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>Voucher GOPY15 — Giảm 15.000đ</b><span class="small muted">Đã lưu sẵn trong Kho ưu đãi</span></div></div>
+          ${bonusWallet ? `<div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>+10.000 đ cộng thẳng vào ví SmartSwapEV</b><span class="small muted">Thưởng thêm cho đánh giá ≥ 4★ chi tiết</span></div></div>` : ""}
+        </div>
+        <div class="stack"><button class="btn btn-primary btn-block btn-lg" onclick="closeModal();useVoucherNow('GOPY15')">Dùng mã GOPY15 đổi pin ngay</button>
+          <button class="btn btn-soft btn-block" onclick="closeModal();go('rewards')">Xem kho ưu đãi</button></div></div>`);
+    } else if (!l.feedbackRewarded) {
+      saveLoyalty(l);
+      state.fbRating = 0;
+      if ($("fbText")) $("fbText").value = "";
+      toast("Cảm ơn bạn đã đánh giá! Hãy viết nhận xét từ 10 ký tự trở lên để nhận quà +20 điểm & mã GOPY15 (-15.000đ) 🎁", "info", 5500);
+      renderPage();
+    } else {
+      if (comment.length >= 10) {
+        l.bonusPoints = (l.bonusPoints || 0) + 5;
+        saveLoyalty(l);
+        toast("Cảm ơn bạn đã tiếp tục góp ý! +5 điểm Tri ân 💚", "success", 4000);
+      } else {
+        saveLoyalty(l);
+        toast("Cảm ơn bạn đã góp ý! 💚", "success");
+      }
+      state.fbRating = 0;
+      if ($("fbText")) $("fbText").value = "";
+      renderPage();
+    }
   } catch (e) { toast(e.message, "error"); }
 }
 
@@ -1674,6 +1742,7 @@ const SPECIAL_VOUCHERS = {
   QUADIEM10: { code: "QUADIEM10", title: "Đổi điểm — Giảm 10.000đ", desc: "Đổi từ 30 điểm Tri ân", type: "fixed", value: 10000, max: 10000, tag: "Đổi điểm" },
   QUADIEM25: { code: "QUADIEM25", title: "Đổi điểm — Giảm 25.000đ", desc: "Đổi từ 80 điểm Tri ân", type: "fixed", value: 25000, max: 25000, tag: "Đổi điểm" },
   QUABIMAT: { code: "QUABIMAT", title: "Hộp quà bí mật — Giảm 12.000đ", desc: "Nhận từ Hộp quà Tri ân mỗi ngày", type: "fixed", value: 12000, max: 12000, tag: "Quà ngày" },
+  GOPY15: { code: "GOPY15", title: "Quà cảm ơn đánh giá — Giảm 15.000đ", desc: "Phần thưởng khi gửi góp ý chất lượng", type: "fixed", value: 15000, max: 15000, tag: "Góp ý" },
 };
 
 function loadPromos() {
@@ -1688,7 +1757,7 @@ function savePromos(list) {
 }
 function loyaltyKey() { return "ssev_loyalty_" + (state.user ? state.user.id : "guest"); }
 function getLoyalty() {
-  const def = { bonusPoints: 0, spentPoints: 0, checkinDates: [], claimedVouchers: ["CHAOBAN"], usedVouchers: [], giftDate: "", refUsed: false, feedbackSent: false, selectedVoucher: "" };
+  const def = { bonusPoints: 0, spentPoints: 0, checkinDates: [], claimedVouchers: ["CHAOBAN"], usedVouchers: [], giftDate: "", refUsed: false, feedbackSent: false, feedbackRewarded: false, selectedVoucher: "" };
   try {
     const parsed = JSON.parse(localStorage.getItem(loyaltyKey()) || "null");
     if (parsed && typeof parsed === "object") {

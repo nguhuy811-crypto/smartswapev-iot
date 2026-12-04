@@ -7,7 +7,7 @@
 
   window.__DEMO__ = true;
 
-  var STORE_KEY = "ssev_demo_v2";
+  var STORE_KEY = "ssev_demo_v3";
   var KM_PER_KWH = 33.0;
   var CO2_KG_PER_KWH = 0.8;
   var WELCOME_BONUS = 50000;
@@ -118,7 +118,7 @@
       hist.push({ id: 100 + k + 1, station_id: 2, recorded_at: tStr, cabinet_temp_c: +(28.1 + (k % 3) * 0.2).toFixed(1), smoke_ppm: 15 + (k % 2), avg_soc: 84.0, max_slot_temp_c: 34.4 });
     }
     return {
-      v: 2,
+      v: 3,
       seq: { users: 3, stations: 2, slots: 12, batteries: 12, swaps: 0, txs: 2, alerts: 0, incidents: 0, notices: 0, feedback: 0, audit: 1, bio: 0 },
       settings: { auto_resolve_default: false },
       users: [
@@ -185,7 +185,7 @@
       var raw = localStorage.getItem(STORE_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
-        if (parsed && parsed.v === 2 && Array.isArray(parsed.users) && Array.isArray(parsed.stations)) {
+        if (parsed && parsed.v === 3 && Array.isArray(parsed.users) && Array.isArray(parsed.stations)) {
           return parsed;
         }
       }
@@ -212,6 +212,13 @@
     }
   }
 
+  try {
+    if (localStorage.getItem("ssev_demo_v2") !== null) {
+      localStorage.removeItem("ssev_demo_v2");
+      localStorage.removeItem("ssev_promos");
+    }
+  } catch (_) {}
+
   var db = loadDb();
   var otpStore = {};
 
@@ -220,7 +227,7 @@
       var raw = localStorage.getItem(STORE_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
-        if (parsed && parsed.v === 2) {
+        if (parsed && parsed.v === 3) {
           db = parsed;
           memFallback = parsed;
         }
@@ -265,10 +272,13 @@
   }
   function publishSse(type, data) {
     var ts = nowIso();
-    emitLocalSse(type, data, ts);
-    if (bc) {
-      try { bc.postMessage({ kind: "sse", event: type, data: data, ts: ts }); } catch (_) {}
-    }
+    // Giao nhận SSE bất đồng bộ sau khi saveDb() hoàn tất để listener không reloadFromStorage() đè state đang ghi
+    setTimeout(function () {
+      emitLocalSse(type, data, ts);
+      if (bc) {
+        try { bc.postMessage({ kind: "sse", event: type, data: data, ts: ts }); } catch (_) {}
+      }
+    }, 0);
   }
 
   if (bc) {
@@ -923,6 +933,7 @@
           a.resolved_at = nowIso();
         }
       });
+      endStationSystemNotices(st.station_code);
     } else {
       throw AppError("Lệnh điều khiển '" + action + "' không được hỗ trợ", 400, "INVALID_CONTROL_ACTION");
     }
@@ -1133,6 +1144,48 @@
     };
   }
 
+  /* ---------------- Thông báo chỉ phát khi có kịch bản sự cố / cảnh báo ---------------- */
+  function upsertScenarioNotice(stationCode, level, title, message) {
+    var exists = db.notices.some(function (n) {
+      return n.active && n.station_code === stationCode && n.source === "SCENARIO" && n.title === title;
+    });
+    if (exists) return;
+    db.seq.notices += 1;
+    var notice = {
+      id: db.seq.notices,
+      station_code: stationCode,
+      level: level,
+      title: title,
+      message: message,
+      source: "SCENARIO",
+      incident_id: null,
+      active: true,
+      created_by: "SYSTEM",
+      created_at: nowIso(),
+      ended_at: null,
+    };
+    db.notices.unshift(notice);
+    publishSse("station_notice", { station_code: stationCode, level: level, title: title, message: message });
+    publishSse("notices", { id: notice.id, station_code: stationCode });
+  }
+
+  function endStationSystemNotices(stationCode, levelFilter) {
+    var endedAny = false;
+    db.notices.forEach(function (n) {
+      if (
+        n.active &&
+        n.station_code === stationCode &&
+        (n.source === "SCENARIO" || n.source === "INCIDENT") &&
+        (!levelFilter || n.level === levelFilter)
+      ) {
+        n.active = false;
+        n.ended_at = nowIso();
+        endedAny = true;
+      }
+    });
+    if (endedAny) publishSse("notices", { station_code: stationCode });
+  }
+
   /* ---------------- Mô phỏng kịch bản phần cứng (nút trên Safety Console) ---------------- */
   function applyHardwareScenario(stationCode, scenarioName, slotNum) {
     reloadFromStorage();
@@ -1172,6 +1225,14 @@
         }
         s.updated_at = nowIso();
       });
+      db.alerts.forEach(function (a) {
+        if (a.station_id === st.id && a.status !== "RESOLVED") {
+          a.status = "RESOLVED";
+          a.resolved_by = null;
+          a.resolved_at = nowIso();
+        }
+      });
+      endStationSystemNotices(st.station_code);
     } else if (name === "thermal_runaway") {
       st.fault_mode = "thermal_runaway";
       st.fault_slot_number = targetSlot.slot_number;
@@ -1180,6 +1241,7 @@
       st.smoke_ppm = 440.0;
       var tBat = targetSlot.battery_id ? findBattery(targetSlot.battery_id) : null;
       if (tBat) { tBat.temp_c = 66.5; tBat.bms_status = "OVERTEMP"; tBat.updated_at = nowIso(); }
+      upsertScenarioNotice(st.station_code, "danger", "KHẨN CẤP — Quá nhiệt / Khói tại trạm", "Phát hiện nhiệt độ/khói vượt ngưỡng nguy hiểm. Tủ đã kích hoạt Edge Fail-safe ngắt sạc & dập cháy.");
     } else if (name === "bms_fault") {
       st.fault_mode = "bms_fault";
       if (!targetSlot.battery_id) {
@@ -1203,10 +1265,12 @@
         message: "Mất kết nối WiFi/4G tới trạm " + st.station_code + " (Edge Fail-safe vẫn hoạt động độc lập tại tủ).",
         threshold_value: HEARTBEAT_TIMEOUT,
       });
+      upsertScenarioNotice(st.station_code, "warn", "Trạm tạm mất kết nối mạng", "Trạm đang mất WiFi/4G, tạm ngưng đổi pin từ xa (Edge Fail-safe vẫn bảo vệ tại tủ).");
     } else if (name === "restore_wifi") {
       st.wifi_connected = true;
       st.last_seen_at = nowIso();
       st.status = st.fire_suppression_on ? "EMERGENCY" : st.maintenance_mode ? "MAINTENANCE" : "ONLINE";
+      endStationSystemNotices(st.station_code, "warn");
     }
 
     stepStationPhysics(st);
@@ -1872,7 +1936,12 @@
     if (!confirm("Xóa toàn bộ dữ liệu dùng thử trên trình duyệt này và bắt đầu lại?")) return;
     try {
       localStorage.removeItem(STORE_KEY);
+      localStorage.removeItem("ssev_demo_v2");
       localStorage.removeItem("smartswapev_token");
+      localStorage.removeItem("ssev_promos");
+      Object.keys(localStorage).forEach(function (k) {
+        if (k.indexOf("ssev_loyalty_") === 0) localStorage.removeItem(k);
+      });
       if (bc) bc.postMessage({ kind: "reset" });
     } catch (_) {}
     location.reload();
