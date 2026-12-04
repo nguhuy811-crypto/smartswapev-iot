@@ -464,15 +464,31 @@ class TestThreeTiersEndToEnd(unittest.TestCase):
             self.assertEqual(status, 403)
             status, sim_res = http_json(f"{t3}/api/admin/sim", "POST", {"station_code": "STN-HUST-01", "scenario": "thermal_runaway", "slot_number": 4}, atok)
             self.assertEqual(status, 200)
+            # Advance real Tier 1 physics + sync cycles so cabinet heat spreads >48C to neighboring slots
+            hust_sim = self.cluster.stations["STN-HUST-01"]
+            for _ in range(12):
+                hust_sim.step_physics()
+                hust_sim.sync_with_backend(self.tier2_url)
             _, sts = http_json(f"{t3}/api/stations", token=atok)
             hust = next(s for s in sts["stations"] if s["station_code"] == "STN-HUST-01")
             self.assertEqual(hust["status"], "EMERGENCY")
 
             status, norm_res = http_json(f"{t3}/api/admin/sim", "POST", {"station_code": "STN-HUST-01", "scenario": "normal", "slot_number": 4}, atok)
             self.assertEqual(status, 200)
+            # Run multiple real Tier 1 physics + telemetry sync cycles after reset
+            for _ in range(5):
+                hust_sim.step_physics()
+                hust_sim.sync_with_backend(self.tier2_url)
             _, sts2 = http_json(f"{t3}/api/stations", token=atok)
             hust2 = next(s for s in sts2["stations"] if s["station_code"] == "STN-HUST-01")
             self.assertEqual(hust2["status"], "ONLINE")
+            self.assertFalse(any(s["status"] in ("FAULT", "QUARANTINE") for s in hust2["slots"]))
+            _, al_res = http_json(f"{t3}/api/alerts", token=atok)
+            open_hust_alerts = [
+                a for a in al_res.get("alerts", [])
+                if a.get("station_code") == "STN-HUST-01" and a.get("status") != "RESOLVED"
+            ]
+            self.assertEqual(open_hust_alerts, [])
         finally:
             if prev_sim is None:
                 os.environ.pop("SMARTSWAP_SIM_URL", None)

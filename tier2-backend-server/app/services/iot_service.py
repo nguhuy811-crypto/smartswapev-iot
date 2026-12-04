@@ -108,114 +108,130 @@ class IoTService:
             pending_before = self.alert_cmd_repo.list_pending_commands(station_id)
             pending_types = {c["command_type"] for c in pending_before}
 
-            if station["status"] == StationStatus.EMERGENCY.value or fire_suppression_on:
-                new_status = StationStatus.EMERGENCY.value
-            elif station["status"] == StationStatus.MAINTENANCE.value:
-                new_status = StationStatus.MAINTENANCE.value
+            if CommandType.RESET_ALARM.value in pending_types:
+                # Keep the freshly reset station/slots intact until hardware ACKs RESET_ALARM
+                self.station_repo.update_station_state(station_id, last_seen_at=now)
+                updated_station = self.station_repo.get_station_by_code(station_code)
+                pending_commands = pending_before
+                active_swap = self.swap_repo.get_active_swap_for_station(station_id)
             else:
-                new_status = StationStatus.ONLINE.value
+                pending_repair_slots = {
+                    int(c["slot_number"])
+                    for c in pending_before
+                    if c["command_type"] == CommandType.REPAIR_SLOT.value and c.get("slot_number") is not None
+                }
+                eval_slot_reports = [
+                    sr for sr in slot_reports if int(sr["slot_number"]) not in pending_repair_slots
+                ]
 
-            self.station_repo.update_station_state(
-                station_id,
-                status=new_status,
-                cabinet_temp_c=cabinet_temp_c,
-                smoke_ppm=smoke_ppm,
-                fan_on=None if CommandType.SET_FAN.value in pending_types else fan_on,
-                fire_suppression_on=(
-                    None if CommandType.TRIGGER_FIRE_SUPPRESSION.value in pending_types else fire_suppression_on
-                ),
-                buzzer_on=None if CommandType.SET_BUZZER.value in pending_types else buzzer_on,
-                last_seen_at=now,
-            )
+                if station["status"] == StationStatus.EMERGENCY.value or fire_suppression_on:
+                    new_status = StationStatus.EMERGENCY.value
+                elif station["status"] == StationStatus.MAINTENANCE.value:
+                    new_status = StationStatus.MAINTENANCE.value
+                else:
+                    new_status = StationStatus.ONLINE.value
 
-            rule = self.station_repo.get_safety_rule(station_id)
-            avg_soc_vals: list[float] = []
-            max_slot_temp = cabinet_temp_c
-
-            for sr in slot_reports:
-                slot_num = int(sr["slot_number"])
-                slot = self.station_repo.get_slot(station_id, slot_num)
-                if not slot:
-                    continue
-
-                slot_temp = float(sr.get("slot_temp_c", cabinet_temp_c))
-                max_slot_temp = max(max_slot_temp, slot_temp)
-                lock_engaged = bool(sr.get("lock_engaged", slot["lock_engaged"]))
-                door_closed = bool(sr.get("door_closed", slot["door_closed"]))
-                charger_on = bool(sr.get("charger_on", slot["charger_on"]))
-
-                bat_id = slot.get("battery_id")
-                slot_status = slot["status"]
-                if bat_id and slot_status not in (
-                    SlotStatus.RESERVED.value,
-                    SlotStatus.FAULT.value,
-                    SlotStatus.QUARANTINE.value,
-                ):
-                    soc = float(sr.get("soc", 80.0))
-                    if soc >= 90.0:
-                        slot_status = SlotStatus.READY.value
-                    else:
-                        slot_status = SlotStatus.CHARGING.value
-
-                self.station_repo.update_slot(
-                    slot["id"],
-                    status=slot_status,
-                    lock_engaged=lock_engaged,
-                    door_closed=door_closed,
-                    charger_on=charger_on,
-                    slot_temp_c=slot_temp,
-                )
-
-                if bat_id:
-                    soc = float(sr.get("soc", 80.0))
-                    soh = float(sr.get("soh", 96.0))
-                    voltage_v = float(sr.get("voltage_v", 65.5))
-                    current_a = float(sr.get("current_a", 12.0 if charger_on else 0.0))
-                    cell_delta_mv = float(sr.get("cell_delta_mv", 14.0))
-                    avg_soc_vals.append(soc)
-
-                    self.battery_repo.update_battery(
-                        bat_id,
-                        soc=soc,
-                        soh=soh,
-                        voltage_v=voltage_v,
-                        current_a=current_a,
-                        temp_c=slot_temp,
-                        cell_delta_mv=cell_delta_mv,
-                    )
-                    self.battery_repo.insert_telemetry(
-                        station_id=station_id,
-                        slot_id=slot["id"],
-                        battery_id=bat_id,
-                        cabinet_temp_c=cabinet_temp_c,
-                        smoke_ppm=smoke_ppm,
-                        slot_temp_c=slot_temp,
-                        soc=soc,
-                        soh=soh,
-                        voltage_v=voltage_v,
-                        current_a=current_a,
-                        cell_delta_mv=cell_delta_mv,
-                    )
-
-            if not slot_reports:
-                self.battery_repo.insert_telemetry(
-                    station_id=station_id,
+                self.station_repo.update_station_state(
+                    station_id,
+                    status=new_status,
                     cabinet_temp_c=cabinet_temp_c,
                     smoke_ppm=smoke_ppm,
-                    slot_temp_c=max_slot_temp,
+                    fan_on=None if CommandType.SET_FAN.value in pending_types else fan_on,
+                    fire_suppression_on=(
+                        None if CommandType.TRIGGER_FIRE_SUPPRESSION.value in pending_types else fire_suppression_on
+                    ),
+                    buzzer_on=None if CommandType.SET_BUZZER.value in pending_types else buzzer_on,
+                    last_seen_at=now,
                 )
 
-            self.bms_engine.evaluate_station_telemetry(
-                station=station,
-                rule=rule,
-                cabinet_temp_c=cabinet_temp_c,
-                smoke_ppm=smoke_ppm,
-                slot_reports=slot_reports,
-            )
+                rule = self.station_repo.get_safety_rule(station_id)
+                avg_soc_vals: list[float] = []
+                max_slot_temp = cabinet_temp_c
 
-            updated_station = self.station_repo.get_station_by_code(station_code)
-            pending_commands = self.alert_cmd_repo.list_pending_commands(station_id)
-            active_swap = self.swap_repo.get_active_swap_for_station(station_id)
+                for sr in eval_slot_reports:
+                    slot_num = int(sr["slot_number"])
+                    slot = self.station_repo.get_slot(station_id, slot_num)
+                    if not slot:
+                        continue
+
+                    slot_temp = float(sr.get("slot_temp_c", cabinet_temp_c))
+                    max_slot_temp = max(max_slot_temp, slot_temp)
+                    lock_engaged = bool(sr.get("lock_engaged", slot["lock_engaged"]))
+                    door_closed = bool(sr.get("door_closed", slot["door_closed"]))
+                    charger_on = bool(sr.get("charger_on", slot["charger_on"]))
+
+                    bat_id = slot.get("battery_id")
+                    slot_status = slot["status"]
+                    if bat_id and slot_status not in (
+                        SlotStatus.RESERVED.value,
+                        SlotStatus.FAULT.value,
+                        SlotStatus.QUARANTINE.value,
+                    ):
+                        soc = float(sr.get("soc", 80.0))
+                        if soc >= 90.0:
+                            slot_status = SlotStatus.READY.value
+                        else:
+                            slot_status = SlotStatus.CHARGING.value
+
+                    self.station_repo.update_slot(
+                        slot["id"],
+                        status=slot_status,
+                        lock_engaged=lock_engaged,
+                        door_closed=door_closed,
+                        charger_on=charger_on,
+                        slot_temp_c=slot_temp,
+                    )
+
+                    if bat_id:
+                        soc = float(sr.get("soc", 80.0))
+                        soh = float(sr.get("soh", 96.0))
+                        voltage_v = float(sr.get("voltage_v", 65.5))
+                        current_a = float(sr.get("current_a", 12.0 if charger_on else 0.0))
+                        cell_delta_mv = float(sr.get("cell_delta_mv", 14.0))
+                        avg_soc_vals.append(soc)
+
+                        self.battery_repo.update_battery(
+                            bat_id,
+                            soc=soc,
+                            soh=soh,
+                            voltage_v=voltage_v,
+                            current_a=current_a,
+                            temp_c=slot_temp,
+                            cell_delta_mv=cell_delta_mv,
+                        )
+                        self.battery_repo.insert_telemetry(
+                            station_id=station_id,
+                            slot_id=slot["id"],
+                            battery_id=bat_id,
+                            cabinet_temp_c=cabinet_temp_c,
+                            smoke_ppm=smoke_ppm,
+                            slot_temp_c=slot_temp,
+                            soc=soc,
+                            soh=soh,
+                            voltage_v=voltage_v,
+                            current_a=current_a,
+                            cell_delta_mv=cell_delta_mv,
+                        )
+
+                if not eval_slot_reports:
+                    self.battery_repo.insert_telemetry(
+                        station_id=station_id,
+                        cabinet_temp_c=cabinet_temp_c,
+                        smoke_ppm=smoke_ppm,
+                        slot_temp_c=max_slot_temp,
+                    )
+
+                self.bms_engine.evaluate_station_telemetry(
+                    station=station,
+                    rule=rule,
+                    cabinet_temp_c=cabinet_temp_c,
+                    smoke_ppm=smoke_ppm,
+                    slot_reports=eval_slot_reports,
+                )
+
+                updated_station = self.station_repo.get_station_by_code(station_code)
+                pending_commands = self.alert_cmd_repo.list_pending_commands(station_id)
+                active_swap = self.swap_repo.get_active_swap_for_station(station_id)
 
         self.sse_broker.publish("telemetry", updated_station)
         return {

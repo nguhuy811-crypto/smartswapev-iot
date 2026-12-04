@@ -103,23 +103,6 @@ def make_client_handler(backend_url: str):
                 self._send_json_cors(400, {"error": "Dữ liệu JSON không hợp lệ", "code": "INVALID_JSON"})
                 return
 
-            sim_url = os.environ.get("SMARTSWAP_SIM_URL", "http://127.0.0.1:8081").rstrip("/")
-            req = urllib.request.Request(
-                f"{sim_url}/sim/scenario",
-                data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=6) as r:
-                    sim_res = json.loads(r.read().decode("utf-8"))
-            except urllib.error.HTTPError as exc:
-                self._send_json_cors(exc.code, {"error": exc.read().decode("utf-8", errors="ignore")})
-                return
-            except Exception as exc:
-                self._send_json_cors(502, {"error": f"Không kết nối được Tầng 1 Simulator: {exc}"})
-                return
-
             scenario = str(body.get("scenario", "")).lower().strip()
             station_code = str(body.get("station_code", "STN-HUST-01"))
             if scenario == "normal":
@@ -137,6 +120,23 @@ def make_client_handler(backend_url: str):
                     pass
                 finally:
                     ctl_conn.close()
+
+            sim_url = os.environ.get("SMARTSWAP_SIM_URL", "http://127.0.0.1:8081").rstrip("/")
+            req = urllib.request.Request(
+                f"{sim_url}/sim/scenario",
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=6) as r:
+                    sim_res = json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                self._send_json_cors(exc.code, {"error": exc.read().decode("utf-8", errors="ignore")})
+                return
+            except Exception as exc:
+                self._send_json_cors(502, {"error": f"Không kết nối được Tầng 1 Simulator: {exc}"})
+                return
 
             self._send_json_cors(200, sim_res)
 

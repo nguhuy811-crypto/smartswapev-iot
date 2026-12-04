@@ -455,6 +455,80 @@ class TestSmartSwapServices(unittest.TestCase):
         cnt = self.app.db.conn.execute("SELECT COUNT(*) AS c FROM bms_telemetry WHERE station_id = 1").fetchone()["c"]
         self.assertLessEqual(cnt, 1400)
 
+    def test_pending_reset_repair_and_stale_overtemp_do_not_retrigger_faults(self) -> None:
+        admin = self.app.user_repo.get_by_username("admin")
+
+        # Trigger thermal runaway on slot #4 and warning overtemp on adjacent slot #2
+        self.app.iot_service.ingest_telemetry(
+            "STN-HUST-01",
+            "KEY-HUST-01",
+            {
+                "cabinet_temp_c": 64.0,
+                "smoke_ppm": 450.0,
+                "slots": [
+                    {"slot_number": 2, "slot_temp_c": 52.0, "soc": 95.0, "soh": 97.0, "cell_delta_mv": 14.0, "bms_status": "OVERTEMP"},
+                    {"slot_number": 4, "slot_temp_c": 67.0, "soc": 74.0, "soh": 95.0, "cell_delta_mv": 18.0, "bms_status": "OVERTEMP"},
+                ],
+            },
+        )
+        self.assertTrue(any(a["station_code"] == "STN-HUST-01" and a["status"] != "RESOLVED" for a in self.app.alert_cmd_repo.list_alerts()))
+
+        # Pending RESET_ALARM must ignore stale hot OVERTEMP telemetry until ACKed
+        reset_res = self.app.iot_service.admin_control_station("STN-HUST-01", admin, {"action": "RESET_ALARM"})
+        reset_cmd_id = reset_res["command"]["id"]
+        stale_res = self.app.iot_service.ingest_telemetry(
+            "STN-HUST-01",
+            "KEY-HUST-01",
+            {
+                "cabinet_temp_c": 65.0,
+                "smoke_ppm": 440.0,
+                "fire_suppression_on": True,
+                "slots": [
+                    {"slot_number": 2, "slot_temp_c": 52.0, "soc": 95.0, "soh": 97.0, "cell_delta_mv": 14.0, "bms_status": "OVERTEMP"},
+                    {"slot_number": 4, "slot_temp_c": 66.5, "soc": 74.0, "soh": 95.0, "cell_delta_mv": 18.0, "bms_status": "OVERTEMP"},
+                ],
+            },
+        )
+        self.assertEqual(stale_res["station"]["status"], "ONLINE")
+        self.assertFalse(any(s["status"] in ("FAULT", "QUARANTINE") for s in stale_res["station"]["slots"]))
+        self.assertFalse(any(a["station_code"] == "STN-HUST-01" and a["status"] != "RESOLVED" for a in self.app.alert_cmd_repo.list_alerts()))
+        self.app.iot_service.ack_command(reset_cmd_id)
+
+        # Pending REPAIR_SLOT on slot #2 must shield slot #2 from in-flight hot telemetry
+        repair_res = self.app.iot_service.admin_control_station("STN-HUST-01", admin, {"action": "REPAIR_SLOT", "slot_number": 2})
+        repair_cmd_id = repair_res["command"]["id"]
+        in_flight = self.app.iot_service.ingest_telemetry(
+            "STN-HUST-01",
+            "KEY-HUST-01",
+            {
+                "cabinet_temp_c": 29.0,
+                "smoke_ppm": 14.0,
+                "slots": [
+                    {"slot_number": 2, "slot_temp_c": 55.0, "soc": 95.0, "soh": 97.0, "cell_delta_mv": 14.0, "bms_status": "OVERTEMP"},
+                ],
+            },
+        )
+        slot2 = next(s for s in in_flight["station"]["slots"] if s["slot_number"] == 2)
+        self.assertNotEqual(slot2["status"], "FAULT")
+        self.assertFalse(any(a["station_code"] == "STN-HUST-01" and a["status"] != "RESOLVED" for a in self.app.alert_cmd_repo.list_alerts()))
+        self.app.iot_service.ack_command(repair_cmd_id)
+
+        # Normal slot temperature (29.5C) with stale bms_status='OVERTEMP' must NOT raise BMS_OVERTEMP
+        cool_res = self.app.iot_service.ingest_telemetry(
+            "STN-HUST-01",
+            "KEY-HUST-01",
+            {
+                "cabinet_temp_c": 29.0,
+                "smoke_ppm": 14.0,
+                "slots": [
+                    {"slot_number": 2, "slot_temp_c": 29.5, "soc": 95.0, "soh": 97.0, "cell_delta_mv": 14.0, "bms_status": "OVERTEMP"},
+                ],
+            },
+        )
+        slot2_cool = next(s for s in cool_res["station"]["slots"] if s["slot_number"] == 2)
+        self.assertNotEqual(slot2_cool["status"], "FAULT")
+        self.assertFalse(any(a["station_code"] == "STN-HUST-01" and a["status"] != "RESOLVED" for a in self.app.alert_cmd_repo.list_alerts()))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -142,7 +142,7 @@ class BMSSafetyEngine:
                     soh,
                     rule["min_soh_healthy"],
                 )
-            elif slot_temp >= rule["max_temp_warn"] or bms_reported == BMSStatus.OVERTEMP.value:
+            elif slot_temp >= rule["max_temp_warn"]:
                 bms_issue = (
                     BMSStatus.OVERTEMP.value,
                     f"Cảnh báo quá nhiệt pin tại {station_code} Ngăn #{slot_num}: "

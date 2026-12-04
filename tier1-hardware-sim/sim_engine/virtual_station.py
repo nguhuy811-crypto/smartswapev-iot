@@ -198,6 +198,7 @@ class VirtualStation:
             local = self.slots.get(num)
             if not local:
                 continue
+            prev_uid = local.get("battery_uid")
             local["status"] = rslot["status"]
             local["lock_engaged"] = bool(rslot["lock_engaged"])
             local["door_closed"] = bool(rslot["door_closed"])
@@ -209,7 +210,9 @@ class VirtualStation:
                 if not is_injected:
                     local["soc"] = float(rslot.get("soc") or local["soc"])
                     local["soh"] = float(rslot.get("soh") or local["soh"])
-                    local["bms_status"] = rslot.get("bms_status") or "OK"
+                    remote_bms = rslot.get("bms_status") or "OK"
+                    if prev_uid != rslot.get("battery_uid") or remote_bms == "OK":
+                        local["bms_status"] = remote_bms
             else:
                 local["soc"] = 0.0
                 local["current_a"] = 0.0
@@ -297,6 +300,13 @@ class VirtualStation:
                     s["cell_delta_mv"] = 14.0
                     s["bms_status"] = "OK"
                     s["soh"] = max(float(s["soh"]), 92.0)
+                    s["lock_engaged"] = True
+                    if s["battery_uid"]:
+                        s["status"] = "READY" if s["soc"] >= 90.0 else "CHARGING"
+                        s["charger_on"] = s["soc"] < 98.0
+                    else:
+                        s["status"] = "EMPTY"
+                        s["charger_on"] = False
                 self.append_serial("[SYSTEM] Alarm RESET executed from Backend")
 
         try:
