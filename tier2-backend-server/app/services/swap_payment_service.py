@@ -342,6 +342,8 @@ class SwapPaymentService:
         self,
         session_identifier: str,
         actor_username: str = "HARDWARE",
+        discount_vnd: int = 0,
+        voucher_code: str | None = None,
     ) -> dict:
         with self.db.lock:
             swap = self.swap_repo.get_swap_by_code_or_id(session_identifier)
@@ -364,7 +366,10 @@ class SwapPaymentService:
             dispense_soc = float(dispensed_bat["soc"])
             energy_delta_wh = max(0.0, (dispense_soc - return_soc) / 100.0 * capacity_wh)
             raw_fee = rule["swap_base_fee_vnd"] + (energy_delta_wh / 1000.0) * rule["price_per_kwh_vnd"]
-            fee_vnd = int(round(raw_fee / 100.0) * 100)
+            base_fee = int(round(raw_fee / 100.0) * 100)
+            applied_discount = max(0, min(int(discount_vnd or 0), base_fee))
+            fee_vnd = max(0, base_fee - applied_discount)
+            code_clean = (voucher_code or "").strip()[:32] or None
 
             if user["wallet_balance_vnd"] < fee_vnd:
                 raise AppError(
@@ -415,6 +420,7 @@ class SwapPaymentService:
                     description=(
                         f"Đổi pin {swap['station_code']} ({return_soc:.0f}% → {dispense_soc:.0f}%, "
                         f"+{energy_delta_wh / 1000.0:.2f} kWh)"
+                        + (f" · Giảm {code_clean or 'ưu đãi'} -{applied_discount:,}đ" if applied_discount > 0 else "")
                     ),
                 )
                 cmd_lock = self.alert_cmd_repo.create_command(
@@ -430,6 +436,8 @@ class SwapPaymentService:
                     target_id=swap["session_code"],
                     detail={
                         "fee_vnd": fee_vnd,
+                        "discount_vnd": applied_discount,
+                        "voucher_code": code_clean,
                         "energy_delta_wh": round(energy_delta_wh, 2),
                         "tx_code": tx_code,
                         "balance_after_vnd": new_balance,

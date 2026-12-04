@@ -442,6 +442,8 @@ def make_handler(container: AppContainer):
                 result = container.swap_service.confirm_battery_dispensed(
                     session_id,
                     actor_username=user["username"],
+                    discount_vnd=int(body.get("discount_vnd") or 0),
+                    voucher_code=str(body.get("voucher_code") or "").strip()[:32] or None,
                 )
                 self._send_json(200, result)
                 return

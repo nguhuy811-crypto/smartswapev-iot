@@ -1601,7 +1601,10 @@
         var retSoc = Number(swD.return_soc || 0), dispSoc = Number(dispBatD.soc);
         var wh = Math.max(0.0, ((dispSoc - retSoc) / 100.0) * Number(dispBatD.capacity_wh));
         var rawFee = ruleD.swap_base_fee_vnd + (wh / 1000.0) * ruleD.price_per_kwh_vnd;
-        var fee = Math.round(rawFee / 100.0) * 100;
+        var baseFee = Math.round(rawFee / 100.0) * 100;
+        var appliedDiscount = Math.max(0, Math.min(parseInt(body.discount_vnd, 10) || 0, baseFee));
+        var fee = Math.max(0, baseFee - appliedDiscount);
+        var vCode = String(body.voucher_code || "").trim().slice(0, 32) || null;
         if (owner.wallet_balance_vnd < fee) {
           throw AppError("Số dư ví (" + owner.wallet_balance_vnd.toLocaleString("vi-VN") + "đ) không đủ thanh toán hóa đơn " + fee.toLocaleString("vi-VN") + "đ. Hãy nạp thêm tiền rồi xác nhận lại!", 400, "INSUFFICIENT_BALANCE");
         }
@@ -1618,11 +1621,11 @@
           id: db.seq.txs, tx_code: "TX-" + randHex(4).toUpperCase(), user_id: owner.id, swap_session_id: swD.id,
           tx_type: "SWAP_PAYMENT", amount_vnd: -fee, balance_after_vnd: owner.wallet_balance_vnd,
           payment_method: "AUTO_WALLET_" + swD.auth_method,
-          description: "Đổi pin " + stD.station_code + " (" + retSoc.toFixed(0) + "% → " + dispSoc.toFixed(0) + "%, +" + (wh / 1000).toFixed(2) + " kWh)",
+          description: "Đổi pin " + stD.station_code + " (" + retSoc.toFixed(0) + "% → " + dispSoc.toFixed(0) + "%, +" + (wh / 1000).toFixed(2) + " kWh)" + (appliedDiscount > 0 ? " · Giảm " + (vCode || "ưu đãi") + " -" + appliedDiscount.toLocaleString("vi-VN") + "đ" : ""),
           created_at: tsD,
         };
         db.transactions.unshift(txD);
-        addAudit("SWAP_COMPLETED_AND_PAID", "SWAP_SESSION", swD.session_code, { fee_vnd: fee, energy_delta_wh: swD.energy_delta_wh, tx_code: txD.tx_code }, owner.id, owner.username);
+        addAudit("SWAP_COMPLETED_AND_PAID", "SWAP_SESSION", swD.session_code, { fee_vnd: fee, discount_vnd: appliedDiscount, voucher_code: vCode, energy_delta_wh: swD.energy_delta_wh, tx_code: txD.tx_code }, owner.id, owner.username);
         saveDb(db, true);
         var fSwD = formatSwap(swD);
         publishSse("swap_update", fSwD);
