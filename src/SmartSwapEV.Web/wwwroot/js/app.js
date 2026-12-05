@@ -790,7 +790,7 @@ function riderHomePage() {
           <div class="metric"><span>Điện áp</span><b>${b.voltage_v.toFixed(1)} V</b></div><div class="metric"><span>Mã pin</span><b style="font-size:13px">${esc(b.battery_uid)}</b></div></div></div>
           <button class="btn btn-primary btn-block mt" onclick="go('swap')">${icon("swap")} Đổi pin ngay</button>`
         : `<div class="empty">${icon("battery", "ic")}<br>Chưa có pin gắn trên xe</div>`}</div>
-      <div class="wallet-card"><div><div class="w-label">Tiền ví · Rút ngân hàng được</div><div class="w-balance">${cnt("wal", state.wallet.wallet_balance_vnd || 0, { vnd: true })}</div>
+      <div class="wallet-card"><div><div class="w-label">Tiền ví</div><div class="w-balance">${cnt("wal", state.wallet.wallet_balance_vnd || 0, { vnd: true })}</div>
         <div class="hero-chip" style="margin-top:6px">🎁 Tiền thưởng: ${fmtVnd(state.wallet.bonus_balance_vnd || 0)}</div></div>
         <div class="w-row"><span class="small" style="opacity:.85">${esc(u.vehicle_plate || "—")}</span><button class="btn btn-sm" onclick="go('wallet')">${icon("wallet")} Quản lý ví</button></div></div>
     </div>
@@ -1185,9 +1185,9 @@ PAGES.wallet = () => {
   const walBal = state.wallet.wallet_balance_vnd || 0, bonusBal = state.wallet.bonus_balance_vnd || 0;
   return `<div class="stack">
     <div class="dual-wallets">
-      <div class="wallet-card"><div><div class="w-label">Tiền ví · Rút ngân hàng được</div><div class="w-balance">${cnt("wal", walBal, { vnd: true })}</div></div>
+      <div class="wallet-card"><div><div class="w-label">Tiền ví</div><div class="w-balance">${cnt("wal", walBal, { vnd: true })}</div></div>
         <div class="w-row"><span class="small">${esc(state.user.full_name)}</span><span class="badge" style="background:rgba(255,255,255,.22);color:#fff">Nạp / Rút ngân hàng</span></div></div>
-      <div class="bonus-card"><div><div class="w-label">Tiền thưởng · Tồn tại vĩnh viễn</div><div class="w-balance">${cnt("bon", bonusBal, { vnd: true })}</div></div>
+      <div class="bonus-card"><div><div class="w-label">Tiền thưởng</div><div class="w-balance">${cnt("bon", bonusBal, { vnd: true })}</div></div>
         <div class="w-row"><span class="small">Chỉ trừ khi đổi pin</span><span class="badge" style="background:rgba(255,255,255,.22);color:#fff">Không hết hạn</span></div></div>
     </div>
     <div class="grid-2"><div class="stack">
