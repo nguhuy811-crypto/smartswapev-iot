@@ -332,6 +332,7 @@ public sealed class SqliteDatabase : IDisposable
             SeedDefaultPromos();
             BackfillDemoEmails();
             MigrateAdminCredentials();
+            MigrateLegacyBonusBalances();
         }
     }
 
@@ -590,6 +591,91 @@ public sealed class SqliteDatabase : IDisposable
         }
     }
 
+    private void MigrateLegacyBonusBalances()
+    {
+        if (QueryOne("SELECT value FROM app_settings WHERE key = 'migration_bonus_reclassify_v1'")?.AsString("value") == "1")
+            return;
+
+        var validWalletMethods = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "MOMO_QR", "ZALOPAY", "BANK_TRANSFER", "VISA_CARD", "VNPAY", "VNPAY_QR", "CARD", "NAPAS",
+            "BMS_REJECT_REFUND", "CANCEL_REFUND", "EXPIRE_REFUND", "OVERPAY_REFUND", "ADMIN_REFUND",
+        };
+        var giftKeywords = new[]
+        {
+            "khởi tạo", "tặng", "thưởng", "đổi điểm", "quy đổi điểm", "chào mừng", "dùng thử",
+        };
+
+        RunInTransaction(() =>
+        {
+            var rows = QueryList(
+                "SELECT id, user_id, tx_code, amount_vnd, payment_method, description FROM transactions WHERE amount_vnd > 0 AND balance_kind = 'WALLET'");
+
+            var matchedRows = new List<(long Id, long UserId, string TxCode, long AmountVnd)>();
+            var giftByUser = new Dictionary<long, long>();
+
+            foreach (var row in rows)
+            {
+                var id = row.AsLong("id");
+                var userId = row.AsLong("user_id");
+                var txCode = row.AsString("tx_code");
+                var amt = row.AsLong("amount_vnd");
+                var method = row.AsString("payment_method");
+                var desc = row.AsString("description");
+
+                var isSeedCode = txCode is "TX-SEED-001" or "TX-SEED-002";
+                var isNonTopupMethod = !validWalletMethods.Contains(method);
+                var hasGiftKeyword = giftKeywords.Any(kw => desc.Contains(kw, StringComparison.OrdinalIgnoreCase));
+
+                if (isSeedCode || isNonTopupMethod || hasGiftKeyword)
+                {
+                    matchedRows.Add((id, userId, txCode, amt));
+                    giftByUser[userId] = giftByUser.TryGetValue(userId, out var prev) ? prev + amt : amt;
+                }
+            }
+
+            foreach (var (userId, giftSum) in giftByUser)
+            {
+                var u = QueryOne("SELECT wallet_balance_vnd, bonus_balance_vnd FROM users WHERE id = @p0", userId);
+                if (u is null) continue;
+                var curWallet = u.AsLong("wallet_balance_vnd");
+                var curBonus = u.AsLong("bonus_balance_vnd");
+                var moveAmt = Math.Min(curWallet, giftSum);
+                if (moveAmt > 0)
+                    Execute("UPDATE users SET wallet_balance_vnd = @p0, bonus_balance_vnd = @p1 WHERE id = @p2", curWallet - moveAmt, curBonus + moveAmt, userId);
+            }
+
+            foreach (var m in matchedRows)
+            {
+                if (m.TxCode is "TX-SEED-001" or "TX-SEED-002")
+                {
+                    Execute(
+                        "UPDATE transactions SET tx_type = 'BONUS', balance_kind = 'BONUS', payment_method = 'INIT_BONUS', description = 'Tiền thưởng khởi tạo tài khoản SmartSwapEV' WHERE id = @p0",
+                        m.Id);
+                }
+                else
+                {
+                    Execute("UPDATE transactions SET tx_type = 'BONUS', balance_kind = 'BONUS' WHERE id = @p0", m.Id);
+                }
+            }
+
+            var adminRow = QueryOne("SELECT id, wallet_balance_vnd, bonus_balance_vnd FROM users WHERE username = 'admin'");
+            if (adminRow is not null)
+            {
+                var admId = adminRow.AsLong("id");
+                var admWal = adminRow.AsLong("wallet_balance_vnd");
+                var admBonus = adminRow.AsLong("bonus_balance_vnd");
+                var realTopups = QueryScalar<long>(
+                    "SELECT COUNT(*) FROM transactions WHERE user_id = @p0 AND tx_type = 'TOPUP' AND balance_kind = 'WALLET'",
+                    admId);
+                if (admWal > 0 && realTopups == 0)
+                    Execute("UPDATE users SET wallet_balance_vnd = 0, bonus_balance_vnd = @p0 WHERE id = @p1", admBonus + admWal, admId);
+            }
+
+            Execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('migration_bonus_reclassify_v1', '1');");
+        });
+    }
+
     private void SeedInitialData()
     {
         var existingUsers = QueryScalar<long>("SELECT COUNT(*) FROM users");
@@ -602,8 +688,8 @@ public sealed class SqliteDatabase : IDisposable
         {
             var adminId = ExecuteInsert(
                 """
-                INSERT INTO users (username, password_hash, full_name, role, rfid_uid, phone, vehicle_plate, wallet_balance_vnd, created_at)
-                VALUES ('admin', @p0, 'Quản trị viên Hệ thống', 'ADMIN', 'RFID-ADM-0001', '0901000001', '29A-000.01', 500000, @p1)
+                INSERT INTO users (username, password_hash, full_name, role, rfid_uid, phone, vehicle_plate, wallet_balance_vnd, bonus_balance_vnd, created_at)
+                VALUES ('admin', @p0, 'Quản trị viên Hệ thống', 'ADMIN', 'RFID-ADM-0001', '0901000001', '29A-000.01', 0, 500000, @p1)
                 """,
                 CryptoHelper.HashPassword("admin", iterations: iters), now);
             _ = adminId;
@@ -611,14 +697,14 @@ public sealed class SqliteDatabase : IDisposable
             var rider01Id = ExecuteInsert(
                 """
                 INSERT INTO users (username, password_hash, full_name, role, rfid_uid, phone, vehicle_plate, wallet_balance_vnd, bonus_balance_vnd, battery_registered_once, created_at)
-                VALUES ('rider01', @p0, 'Nguyễn Minh Khoa', 'RIDER', 'A1B2C3D4', '0912345678', '29MD1-568.79', 250000, 0, 1, @p1)
+                VALUES ('rider01', @p0, 'Nguyễn Minh Khoa', 'RIDER', 'A1B2C3D4', '0912345678', '29MD1-568.79', 0, 250000, 1, @p1)
                 """,
                 CryptoHelper.HashPassword("rider123", iterations: iters), now);
 
             var rider02Id = ExecuteInsert(
                 """
                 INSERT INTO users (username, password_hash, full_name, role, rfid_uid, phone, vehicle_plate, wallet_balance_vnd, bonus_balance_vnd, battery_registered_once, created_at)
-                VALUES ('rider02', @p0, 'Trần Thu Hà', 'RIDER', 'E5F60718', '0987654321', '29MD2-123.45', 120000, 0, 1, @p1)
+                VALUES ('rider02', @p0, 'Trần Thu Hà', 'RIDER', 'E5F60718', '0987654321', '29MD2-123.45', 0, 120000, 1, @p1)
                 """,
                 CryptoHelper.HashPassword("rider123", iterations: iters), now);
 
@@ -724,14 +810,14 @@ public sealed class SqliteDatabase : IDisposable
 
             Execute(
                 """
-                INSERT INTO transactions (tx_code, user_id, swap_session_id, tx_type, amount_vnd, balance_after_vnd, payment_method, description, created_at)
-                VALUES ('TX-SEED-001', @p0, NULL, 'TOPUP', 250000, 250000, 'MOMO_QR', 'Nạp ví khởi tạo tài khoản SmartSwapEV', @p1)
+                INSERT INTO transactions (tx_code, user_id, swap_session_id, tx_type, balance_kind, amount_vnd, balance_after_vnd, payment_method, description, created_at)
+                VALUES ('TX-SEED-001', @p0, NULL, 'BONUS', 'BONUS', 250000, 250000, 'INIT_BONUS', 'Tiền thưởng khởi tạo tài khoản SmartSwapEV', @p1)
                 """, rider01Id, now);
 
             Execute(
                 """
-                INSERT INTO transactions (tx_code, user_id, swap_session_id, tx_type, amount_vnd, balance_after_vnd, payment_method, description, created_at)
-                VALUES ('TX-SEED-002', @p0, NULL, 'TOPUP', 120000, 120000, 'BANK_TRANSFER', 'Nạp ví khởi tạo tài khoản SmartSwapEV', @p1)
+                INSERT INTO transactions (tx_code, user_id, swap_session_id, tx_type, balance_kind, amount_vnd, balance_after_vnd, payment_method, description, created_at)
+                VALUES ('TX-SEED-002', @p0, NULL, 'BONUS', 'BONUS', 120000, 120000, 'INIT_BONUS', 'Tiền thưởng khởi tạo tài khoản SmartSwapEV', @p1)
                 """, rider02Id, now);
 
             Execute(

@@ -1671,7 +1671,7 @@ const customersBase = () => {
         <td>${fmtVnd(r.total_spent_vnd)}</td>
         <td><b style="color:var(--primary)">${fmtVnd(r.wallet_balance_vnd)}</b></td>
         <td><b style="color:var(--warn)">${fmtVnd(r.bonus_balance_vnd || 0)}</b></td>
-        <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id})">+ Cộng tiền ví</button></td>
+        <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id})">+ Cộng thưởng / hoàn</button></td>
       </tr>`).join("")}
       </tbody></table></div></div>
   </div>`;
@@ -1708,7 +1708,7 @@ PAGES.feedback = () => {
   const hasGopy15 = (l.claimedVouchers || []).includes("GOPY15") && !(l.usedVouchers || []).includes("GOPY15");
   const statusBanner = !alreadySent
     ? `<div class="notice" style="margin-bottom:14px;padding:12px 14px"><div class="nt-ic" style="width:36px;height:36px;border-radius:11px">${icon("gift")}</div>
-        <div class="nt-main"><b>Quà đánh giá (1 lần)</b><span>Viết ≥ 10 ký tự nhận <b>+20đ &amp; GOPY15 (-15k)</b> · ≥ 4★ &amp; ≥ 15 ký tự thưởng <b>+10.000đ</b> ví.</span></div></div>`
+        <div class="nt-main"><b>Quà đánh giá (1 lần)</b><span>Viết ≥ 10 ký tự nhận <b>+20đ &amp; GOPY15 (-15k)</b> · ≥ 4★ &amp; ≥ 15 ký tự thưởng <b>+10.000đ Tiền thưởng</b>.</span></div></div>`
     : `<div class="notice" style="margin-bottom:14px;padding:12px 14px"><div class="nt-ic" style="width:36px;height:36px;border-radius:11px;background:var(--primary);color:#04141a">${icon("check")}</div>
         <div class="nt-main"><b>Bạn đã gửi đánh giá rồi</b><span>Mỗi tài khoản chỉ đánh giá 1 lần${l.feedbackRewarded ? " · Đã nhận thưởng" : ""}.</span></div>
         ${hasGopy15 ? `<button class="btn btn-sm btn-primary" onclick="useVoucherNow('GOPY15')">Dùng GOPY15 →</button>` : `<button class="btn btn-sm btn-soft" onclick="go('rewards')">Xem ưu đãi →</button>`}</div>`;
@@ -1793,9 +1793,10 @@ async function submitFeedback() {
 function openAdminCredit(userId, fullName) {
   const rider = ((state.adminOverview && state.adminOverview.riders) || []).find((x) => x.id === userId);
   const name = fullName || (rider && rider.full_name) || "Khách hàng";
-  openModal(`<h3>Cộng / Hoàn tiền ví</h3><p class="muted small" style="margin-bottom:14px">Khách hàng: <b>${esc(name)}</b></p>
+  openModal(`<h3>Cộng tiền thưởng / Hoàn tiền</h3><p class="muted small" style="margin-bottom:14px">Khách hàng: <b>${esc(name)}</b></p>
+    <label class="field"><span>Loại tiền</span><select class="select" id="acKind"><option value="BONUS">Tiền thưởng (Tặng / Khuyến mãi — chỉ đổi pin)</option><option value="WALLET">Hoàn Tiền ví (Giao dịch nạp / đổi pin)</option></select></label>
     <label class="field"><span>Số tiền cộng (VND)</span><div class="input-wrap"><input id="acAmt" type="number" min="1000" step="1000" value="50000"></div></label>
-    <label class="field"><span>Lý do</span><div class="input-wrap"><input id="acReason" placeholder="VD: Hoàn tiền sự cố ngăn tủ / Khuyến mãi"></div></label>
+    <label class="field"><span>Lý do</span><div class="input-wrap"><input id="acReason" placeholder="VD: Khuyến mãi / Hoàn tiền sự cố ngăn tủ"></div></label>
     <div class="row-between"><button class="btn btn-ghost" style="flex:1" onclick="closeModal()">Hủy</button>
     <button class="btn btn-primary" style="flex:1" onclick="doAdminCredit(${userId})">Xác nhận cộng tiền</button></div>`);
 }
@@ -1803,9 +1804,12 @@ async function doAdminCredit(userId) {
   try {
     const amt = parseInt($("acAmt").value, 10);
     const reason = $("acReason").value.trim();
-    const res = await post(`/api/admin/users/${userId}/credit`, { amount_vnd: amt, reason });
+    const balance_kind = $("acKind") ? $("acKind").value : "BONUS";
+    const res = await post(`/api/admin/users/${userId}/credit`, { amount_vnd: amt, reason, balance_kind });
     closeModal();
-    toast(`Đã cộng ${fmtVnd(amt)}. Số dư mới: ${fmtVnd(res.wallet_balance_vnd)}`, "success");
+    const label = balance_kind === "WALLET" ? "Tiền ví" : "Tiền thưởng";
+    const newBal = balance_kind === "WALLET" ? res.wallet_balance_vnd : res.bonus_balance_vnd;
+    toast(`Đã cộng ${fmtVnd(amt)} vào ${label}. Số dư mới: ${fmtVnd(newBal)}`, "success");
     await refreshCore();
   } catch (e) { toast(e.message, "error"); }
 }
@@ -1816,7 +1820,7 @@ function openQuickGuide() {
     <p class="muted small" style="margin:4px 0 14px;line-height:1.5">Quy trình sử dụng dành cho Khách hàng &amp; Quản trị viên:</p>
     <div class="onboard-list">
       <div class="ob-item"><div class="ob-dot">1</div><div class="is-main"><b>Đăng ký hoặc Đăng nhập</b><span class="small muted">Chọn tab <b>Đăng ký</b>, nhập thông tin &amp; mã số pin xe (1 lần duy nhất), hoặc đăng nhập tài khoản có sẵn.</span></div></div>
-      <div class="ob-item"><div class="ob-dot">2</div><div class="is-main"><b>Nạp Tiền ví &amp; Rút ngân hàng</b><span class="small muted"><b>Tiền ví</b> có thể nạp và rút về ngân hàng; <b>Tiền thưởng</b> tồn tại vĩnh viễn và dùng để đổi pin.</span></div></div>
+      <div class="ob-item"><div class="ob-dot">2</div><div class="is-main"><b>Nạp Tiền ví &amp; Rút ngân hàng</b><span class="small muted">Chỉ tiền tự nạp mới vào <b>Tiền ví</b> (rút được ngân hàng); tiền tặng khởi tạo, đổi điểm &amp; ưu đãi đều vào <b>Tiền thưởng</b> để đổi pin.</span></div></div>
       <div class="ob-item"><div class="ob-dot">3</div><div class="is-main"><b>Đổi pin &amp; Kiểm tra BMS</b><span class="small muted">Đút pin cũ vào tủ: nếu đạt BMS sẽ lấy pin đầy; nếu pin lỗi sẽ tự động trả lại pin và hoàn tiền.</span></div></div>
       <div class="ob-item"><div class="ob-dot">4</div><div class="is-main"><b>Admin NOC</b><span class="small muted">Đăng nhập <code>admin@gmail.com</code> / <code>admin</code> để xem đội pin, truy vết người dùng gần nhất &amp; xử lý sự cố.</span></div></div>
     </div>
@@ -2163,7 +2167,7 @@ async function claimReferral() {
     await post("/api/wallet/topup", { amount_vnd: 20000, payment_method: "REFERRAL_BONUS" });
     l.refUsed = true; l.bonusPoints = (l.bonusPoints || 0) + 20;
     await saveLoyalty(l);
-    toast("Nhận thành công +20.000đ vào ví & +20 điểm Tri ân!", "success", 5000);
+    toast("Nhận thành công +20.000đ Tiền thưởng & +20 điểm Tri ân!", "success", 5000);
     await refreshCore();
   } catch (e) { toast(e.message, "error"); }
 }
@@ -2315,14 +2319,14 @@ PAGES.rewards = () => {
         <div class="gift-box">
           <div class="gift-ic">🎁</div>
           <div style="flex:1;min-width:160px"><b style="font-size:15px">Hộp quà mỗi ngày</b>
-            <p class="small muted" style="margin:4px 0 10px">+5–12đ · May mắn trúng Voucher -10k hoặc +10k ví.</p>
+            <p class="small muted" style="margin:4px 0 10px">+5–12đ · May mắn trúng Voucher -10k hoặc +10k Tiền thưởng.</p>
             <button class="btn btn-sm ${giftOpened ? "btn-ghost" : "btn-primary"}" onclick="openDailyGift()" ${giftOpened ? "disabled" : ""}>
               ${giftOpened ? "Đã mở hôm nay" : "✨ Mở hộp quà"}
             </button>
           </div>
         </div>
         <div>
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px">Giới thiệu bạn · Nhận +20.000đ</div>
+          <div style="font-size:13px;font-weight:700;margin-bottom:8px">Giới thiệu bạn · Nhận +20.000đ Tiền thưởng</div>
           <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap">
             <span class="v-code" style="font-size:12.5px;padding:5px 10px">${esc(myRefCode())}</span>
             <button class="btn btn-sm btn-soft" onclick="copyRefCode()">${icon("copy")} Sao chép</button>

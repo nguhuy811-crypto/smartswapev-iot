@@ -1,6 +1,7 @@
 using System.Text;
 using SmartSwapEV.Core;
 using SmartSwapEV.Core.Config;
+using SmartSwapEV.Core.Database;
 using SmartSwapEV.Core.Domain;
 using SmartSwapEV.Core.Security;
 using Xunit;
@@ -101,7 +102,9 @@ public sealed class ServiceUnitTests : IDisposable
     {
         var rider = _app.UserRepo.GetByUsername("rider01")!;
         var rid = rider.AsLong("id");
-        var balBefore = rider.AsLong("wallet_balance_vnd");
+        Assert.Equal(0L, rider.AsLong("wallet_balance_vnd"));
+        Assert.Equal(250000L, rider.AsLong("bonus_balance_vnd"));
+        var balBefore = rider.AsLong("wallet_balance_vnd") + rider.AsLong("bonus_balance_vnd");
 
         var qr = _app.AuthService.IssueQrToken(rid, "STN-HUST-01");
         var swap = _app.SwapService.InitiateSwap(rid, "STN-HUST-01", "QR", qr.AsString("qr_token"));
@@ -122,7 +125,9 @@ public sealed class ServiceUnitTests : IDisposable
 
         // Insufficient balance check + topup
         var rider2 = _app.UserRepo.GetByUsername("rider02")!;
-        _app.UserRepo.UpdateWalletBalance(rider2.AsLong("id"), 2000);
+        Assert.Equal(0L, rider2.AsLong("wallet_balance_vnd"));
+        Assert.Equal(120000L, rider2.AsLong("bonus_balance_vnd"));
+        _app.UserRepo.UpdateBalances(rider2.AsLong("id"), 2000, 0);
         var ex = Assert.Throws<AppException>(() =>
             _app.SwapService.InitiateSwap(rider2.AsLong("id"), "STN-HUST-01", "RFID"));
         Assert.Equal("INSUFFICIENT_BALANCE", ex.Code);
@@ -324,5 +329,106 @@ public sealed class ServiceUnitTests : IDisposable
         Assert.Contains(hist, h => h.AsString("action") == "REJECTED_RETURN");
         Assert.Contains(hist, h => h.AsString("action") == "RETURNED");
         Assert.Contains(hist, h => h.AsString("action") == "REGISTERED");
+    }
+
+    [Fact]
+    public void TopupWhitelistAdminCreditAndLegacyBonusMigrationWork()
+    {
+        var admin = _app.UserRepo.GetByUsername("admin")!;
+        Assert.Equal(0L, admin.AsLong("wallet_balance_vnd"));
+        Assert.Equal(500000L, admin.AsLong("bonus_balance_vnd"));
+
+        var reg = _app.AuthService.Register("Đỗ Minh Anh", "0966778899", "anh.do@gmail.com", "secret6", "29C1-77777", "BAT-ANH-701");
+        var uid = ((IDictionary<string, object?>)reg["user"]!).AsLong("id");
+
+        // Real top-up whitelist goes to Tiền ví (wallet_balance_vnd)
+        _app.SwapService.TopupWallet(uid, 50000, "MOMO_QR");
+        var real2 = _app.SwapService.TopupWallet(uid, 25000, "BANK_TRANSFER");
+        Assert.Equal(75000L, real2.AsLong("wallet_balance_vnd"));
+        Assert.Equal(0L, real2.AsLong("bonus_balance_vnd"));
+
+        // All gifts, loyalty point redemptions, referrals, feedback, and unknown methods go to Tiền thưởng
+        _app.SwapService.TopupWallet(uid, 15000, "LOYALTY_REWARD");
+        _app.SwapService.TopupWallet(uid, 10000, "DAILY_GIFT");
+        _app.SwapService.TopupWallet(uid, 20000, "REFERRAL_BONUS");
+        _app.SwapService.TopupWallet(uid, 10000, "FEEDBACK_REWARD");
+        _app.SwapService.TopupWallet(uid, 5000, "INIT_BONUS");
+        var giftUnknown = _app.SwapService.TopupWallet(uid, 8000, "GIFT_EVENT");
+        Assert.Equal(75000L, giftUnknown.AsLong("wallet_balance_vnd"));
+        Assert.Equal(68000L, giftUnknown.AsLong("bonus_balance_vnd"));
+
+        // AdminCreditWallet defaults to BONUS, only WALLET puts money in Tiền ví
+        var admBonus = _app.SwapService.AdminCreditWallet(uid, 30000, "Thưởng sự kiện", admin);
+        Assert.Equal(75000L, admBonus.AsLong("wallet_balance_vnd"));
+        Assert.Equal(98000L, admBonus.AsLong("bonus_balance_vnd"));
+
+        var admRefund = _app.SwapService.AdminCreditWallet(uid, 12000, "Hoàn tiền sự cố", admin, "WALLET");
+        Assert.Equal(87000L, admRefund.AsLong("wallet_balance_vnd"));
+        Assert.Equal(98000L, admRefund.AsLong("bonus_balance_vnd"));
+
+        // Legacy DB migration reclassifies TX-SEED and non-topup gifts from WALLET -> BONUS cleanly & idempotently
+        var legacyDir = Path.Combine(Path.GetTempPath(), "smartswap_mig_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(legacyDir);
+        try
+        {
+            var legacySettings = new AppSettings(
+                dbPath: Path.Combine(legacyDir, "legacy.db"),
+                dataDir: legacyDir,
+                hmacSecret: "mig-test-secret",
+                disableBackgroundWorkers: true);
+
+            using (var db1 = new SqliteDatabase(legacySettings))
+            {
+                db1.Execute("DELETE FROM app_settings WHERE key = 'migration_bonus_reclassify_v1';");
+                var rider2 = db1.QueryOne("SELECT id FROM users WHERE username = 'rider02'")!;
+                var r2Id = rider2.AsLong("id");
+                var now = CryptoHelper.UtcNowIso();
+
+                db1.Execute("UPDATE users SET wallet_balance_vnd = 185000, bonus_balance_vnd = 0 WHERE id = @p0", r2Id);
+                db1.Execute(
+                    "UPDATE transactions SET tx_type = 'TOPUP', balance_kind = 'WALLET', payment_method = 'BANK_TRANSFER', description = 'Nạp ví khởi tạo tài khoản SmartSwapEV' WHERE tx_code = 'TX-SEED-002'");
+                db1.Execute(
+                    """
+                    INSERT INTO transactions (tx_code, user_id, swap_session_id, tx_type, balance_kind, amount_vnd, balance_after_vnd, payment_method, description, created_at)
+                    VALUES ('TX-LEG-LOY', @p0, NULL, 'TOPUP', 'WALLET', 15000, 135000, 'LOYALTY_REWARD', 'Quy đổi điểm Tri ân', @p1)
+                    """, r2Id, now);
+                db1.Execute(
+                    """
+                    INSERT INTO transactions (tx_code, user_id, swap_session_id, tx_type, balance_kind, amount_vnd, balance_after_vnd, payment_method, description, created_at)
+                    VALUES ('TX-LEG-MOMO', @p0, NULL, 'TOPUP', 'WALLET', 50000, 185000, 'MOMO_QR', 'Nạp tiền ví SmartSwapEV qua MOMO_QR', @p1)
+                    """, r2Id, now);
+            }
+
+            using (var db2 = new SqliteDatabase(legacySettings))
+            {
+                var r2After = db2.QueryOne("SELECT wallet_balance_vnd, bonus_balance_vnd FROM users WHERE username = 'rider02'")!;
+                Assert.Equal(50000L, r2After.AsLong("wallet_balance_vnd"));
+                Assert.Equal(135000L, r2After.AsLong("bonus_balance_vnd"));
+
+                var txSeed = db2.QueryOne("SELECT tx_type, balance_kind FROM transactions WHERE tx_code = 'TX-SEED-002'")!;
+                Assert.Equal("BONUS", txSeed.AsString("tx_type"));
+                Assert.Equal("BONUS", txSeed.AsString("balance_kind"));
+
+                var txLoy = db2.QueryOne("SELECT tx_type, balance_kind FROM transactions WHERE tx_code = 'TX-LEG-LOY'")!;
+                Assert.Equal("BONUS", txLoy.AsString("tx_type"));
+                Assert.Equal("BONUS", txLoy.AsString("balance_kind"));
+
+                var txMomo = db2.QueryOne("SELECT tx_type, balance_kind FROM transactions WHERE tx_code = 'TX-LEG-MOMO'")!;
+                Assert.Equal("TOPUP", txMomo.AsString("tx_type"));
+                Assert.Equal("WALLET", txMomo.AsString("balance_kind"));
+            }
+
+            // Second reopen must stay idempotent
+            using (var db3 = new SqliteDatabase(legacySettings))
+            {
+                var r2Repeat = db3.QueryOne("SELECT wallet_balance_vnd, bonus_balance_vnd FROM users WHERE username = 'rider02'")!;
+                Assert.Equal(50000L, r2Repeat.AsLong("wallet_balance_vnd"));
+                Assert.Equal(135000L, r2Repeat.AsLong("bonus_balance_vnd"));
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(legacyDir, recursive: true); } catch { /* ignore */ }
+        }
     }
 }

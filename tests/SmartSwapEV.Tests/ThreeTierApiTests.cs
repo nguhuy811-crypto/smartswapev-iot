@@ -183,10 +183,29 @@ public sealed class ThreeTierApiTests
         Assert.Equal(HttpStatusCode.OK, dispSt);
         Assert.Equal("COMPLETED", dispBody.GetProperty("swap").GetProperty("state").GetString());
 
-        // Check battery custody history & bank withdrawal endpoints
+        // Check battery custody history & wallet vs bonus withdrawal enforcement
         var (histSt, histBody) = await HttpJsonAsync(client, HttpMethod.Get, "/api/batteries/BAT-LFP-011/history", token: atok);
         Assert.Equal(HttpStatusCode.OK, histSt);
         Assert.True(histBody.GetProperty("history").GetArrayLength() >= 2);
+
+        // rider01 starts with seeded Tiền thưởng only (0 Tiền ví) so bank withdrawal must fail until real top-up
+        var (wdFailSt, wdFailBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/wallet/withdraw", new
+        {
+            bank_name = "Vietcombank",
+            account_number = "1903686868",
+            account_holder = "NGUYEN MINH KHOA",
+            amount_vnd = 20000,
+        }, rtok);
+        Assert.Equal(HttpStatusCode.BadRequest, wdFailSt);
+        Assert.Equal("INSUFFICIENT_WALLET_BALANCE", wdFailBody.GetProperty("code").GetString());
+
+        var (topupSt, topupBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/wallet/topup", new
+        {
+            amount_vnd = 50000,
+            payment_method = "MOMO_QR",
+        }, rtok);
+        Assert.Equal(HttpStatusCode.OK, topupSt);
+        Assert.Equal(50000L, topupBody.GetProperty("wallet_balance_vnd").GetInt64());
 
         var (wdSt, wdBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/wallet/withdraw", new
         {
@@ -197,6 +216,7 @@ public sealed class ThreeTierApiTests
         }, rtok);
         Assert.Equal(HttpStatusCode.OK, wdSt);
         Assert.Equal("BANK_WITHDRAW", wdBody.GetProperty("transaction").GetProperty("payment_method").GetString());
+        Assert.Equal(30000L, wdBody.GetProperty("wallet_balance_vnd").GetInt64());
 
         // 3. Promos CRUD + Loyalty PUT/GET
         var (pCreSt, _) = await HttpJsonAsync(client, HttpMethod.Post, "/api/promos", new

@@ -134,8 +134,9 @@ internal static class SwapWalletEndpoints
         {
             var user = EndpointHelpers.RequireAuth(ctx, c, UserRoles.Admin);
             var body = await EndpointHelpers.ReadBodyAsync(ctx);
+            var kind = body.ContainsKey("balance_kind") ? body.AsString("balance_kind", "BONUS") : "BONUS";
             return EndpointHelpers.Json(200, c.SwapService.AdminCreditWallet(
-                id, body.AsLong("amount_vnd", 0), body.AsString("reason"), user));
+                id, body.AsLong("amount_vnd", 0), body.AsString("reason"), user, kind));
         });
     }
 }

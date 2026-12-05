@@ -12,9 +12,9 @@ namespace SmartSwapEV.Core.Services;
 /// </summary>
 public sealed partial class SwapPaymentService
 {
-    private static readonly HashSet<string> BonusPaymentMethods = new(StringComparer.OrdinalIgnoreCase)
+    public static readonly HashSet<string> RealTopupPaymentMethods = new(StringComparer.OrdinalIgnoreCase)
     {
-        "FEEDBACK_REWARD", "DAILY_GIFT", "LOYALTY_REWARD", "REFERRAL_BONUS", "BONUS",
+        "MOMO_QR", "ZALOPAY", "BANK_TRANSFER", "VISA_CARD", "VNPAY", "VNPAY_QR", "CARD", "NAPAS",
     };
 
     [GeneratedRegex(@"^[A-Za-z0-9\s\-]{6,24}$")]
@@ -818,19 +818,19 @@ public sealed partial class SwapPaymentService
     public Dictionary<string, object?> TopupWallet(long userId, long amountVnd, string paymentMethod = "MOMO_QR")
     {
         var cleanMethod = string.IsNullOrWhiteSpace(paymentMethod) ? "MOMO_QR" : paymentMethod.Trim().ToUpperInvariant();
-        if (BonusPaymentMethods.Contains(cleanMethod))
+        if (RealTopupPaymentMethods.Contains(cleanMethod))
+            return CreditWalletTx(userId, amountVnd, "TOPUP", cleanMethod, $"Nạp tiền ví SmartSwapEV qua {cleanMethod}", "WALLET_TOPUP", toBonus: false);
+
+        var reason = cleanMethod switch
         {
-            var reason = cleanMethod switch
-            {
-                "FEEDBACK_REWARD" => "Tiền thưởng đánh giá ứng dụng",
-                "DAILY_GIFT" => "Tiền thưởng Hộp quà Tri ân",
-                "LOYALTY_REWARD" => "Quy đổi điểm Tri ân thành tiền thưởng",
-                "REFERRAL_BONUS" => "Tiền thưởng giới thiệu bạn bè",
-                _ => "Cộng tiền thưởng SmartSwapEV",
-            };
-            return CreditWalletTx(userId, amountVnd, "BONUS", cleanMethod, reason, "BONUS_CREDIT", toBonus: true);
-        }
-        return CreditWalletTx(userId, amountVnd, "TOPUP", cleanMethod, $"Nạp tiền ví SmartSwapEV qua {cleanMethod}", "WALLET_TOPUP", toBonus: false);
+            "FEEDBACK_REWARD" => "Tiền thưởng đánh giá ứng dụng",
+            "DAILY_GIFT" => "Tiền thưởng Hộp quà Tri ân",
+            "LOYALTY_REWARD" => "Quy đổi điểm Tri ân thành tiền thưởng",
+            "REFERRAL_BONUS" => "Tiền thưởng giới thiệu bạn bè",
+            "INIT_BONUS" or "WELCOME_BONUS" => "Tiền thưởng khởi tạo tài khoản SmartSwapEV",
+            _ => "Cộng tiền thưởng SmartSwapEV",
+        };
+        return CreditWalletTx(userId, amountVnd, "BONUS", cleanMethod, reason, "BONUS_CREDIT", toBonus: true);
     }
 
     public Dictionary<string, object?> WithdrawWallet(
@@ -892,11 +892,16 @@ public sealed partial class SwapPaymentService
         };
     }
 
-    public Dictionary<string, object?> AdminCreditWallet(long userId, long amountVnd, string? reason, IDictionary<string, object?> actor)
+    public Dictionary<string, object?> AdminCreditWallet(
+        long userId, long amountVnd, string? reason, IDictionary<string, object?> actor, string balanceKind = "BONUS")
     {
-        var desc = string.IsNullOrWhiteSpace(reason)
-            ? $"Hoàn/cộng tiền từ quản trị viên ({actor.AsString("username")})"
-            : reason.Trim();
-        return CreditWalletTx(userId, amountVnd, "REFUND", "ADMIN_CREDIT", desc, "ADMIN_WALLET_CREDIT", toBonus: false, actor);
+        var toBonus = !string.Equals(balanceKind?.Trim(), "WALLET", StringComparison.OrdinalIgnoreCase);
+        var defaultDesc = toBonus
+            ? $"Cộng tiền thưởng từ quản trị viên ({actor.AsString("username")})"
+            : $"Hoàn tiền ví từ quản trị viên ({actor.AsString("username")})";
+        var desc = string.IsNullOrWhiteSpace(reason) ? defaultDesc : reason.Trim();
+        return toBonus
+            ? CreditWalletTx(userId, amountVnd, "BONUS", "ADMIN_BONUS", desc, "ADMIN_BONUS_CREDIT", toBonus: true, actor)
+            : CreditWalletTx(userId, amountVnd, "REFUND", "ADMIN_REFUND", desc, "ADMIN_WALLET_REFUND", toBonus: false, actor);
     }
 }
