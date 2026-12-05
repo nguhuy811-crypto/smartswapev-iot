@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tầng 1 — Bàn Mô phỏng Phần cứng Tủ Đổi Pin ESP32 (SmartSwapEV)</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>TẦNG 1: PHẦN CỨNG &amp; MÔ PHỎNG TỦ ĐỔI PIN ESP32</h1>
+      <p class="subtitle">MFRC522 RFID • CAN-Bus BMS • Khóa Solenoid 6 Ngăn • Cảm biến Nhiệt/Khói &amp; Edge Fail-Safe</p>
+    </div>
+    <div class="station-switch">
+      <label for="stationSelect">Chọn tủ phần cứng:</label>
+      <select id="stationSelect" onchange="selectStation(this.value)">
+        <option value="STN-HUST-01">STN-HUST-01 (Bách Khoa)</option>
+        <option value="STN-CG-02">STN-CG-02 (Cầu Giấy)</option>
+      </select>
+      <span id="wifiBadge" class="badge badge-ok">WiFi: ĐÃ KẾT NỐI</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel">
+      <div class="panel-head">
+        <h2 id="stationTitle">Trạng thái Tủ Đổi Pin</h2>
+        <div id="cabinetPills" class="pills"></div>
+      </div>
+
+      <div class="metrics-bar" id="cabinetMetrics"></div>
+
+      <h3 class="section-title">6 Ngăn Tủ Đổi Pin (Khóa Solenoid • Sạc • CAN BMS)</h3>
+      <div class="slots-grid" id="slotsGrid"></div>
+    </section>
+
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>1. Đầu đọc Thẻ RFID (MFRC522) &amp; Đổi Pin Vật lý</h2>
+        <p class="hint">Quẹt thẻ RFID để mở phiên đổi pin trực tiếp trên tủ, hoặc thao tác cửa ngăn khi có phiên QR/RFID.</p>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="tapRfid('A1B2C3D4')">Quẹt thẻ Rider01 (A1B2C3D4)</button>
+          <button class="btn btn-secondary" onclick="tapRfid('E5F60718')">Quẹt thẻ Rider02 (E5F60718)</button>
+        </div>
+
+        <div class="custom-rfid">
+          <input id="customRfidInput" type="text" placeholder="Nhập UID RFID khác..." />
+          <button class="btn btn-secondary" onclick="tapCustomRfid()">Quẹt</button>
+        </div>
+
+        <div id="activeSwapBox" class="swap-box">
+          <strong>Không có phiên đổi pin đang mở tại tủ này.</strong>
+        </div>
+
+        <div class="btn-row" style="margin-top: 10px;">
+          <button id="btnInsertBat" class="btn btn-warn" onclick="sendSwapEvent('BATTERY_INSERTED')" disabled>
+            1. Đưa pin cũ vào &amp; Đóng cửa
+          </button>
+          <button id="btnTakeBat" class="btn btn-success" onclick="sendSwapEvent('BATTERY_TAKEN')" disabled>
+            2. Lấy pin đầy &amp; Thanh toán
+          </button>
+        </div>
+        <div class="checkbox-row">
+          <label><input type="checkbox" id="chkFaultyReturn" /> Giả lập pin trả lại bị lỗi BMS (lệch cell 185mV)</label>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>2. Tiêm Lỗi &amp; Kịch bản Kiểm thử An toàn</h2>
+        <div class="fault-controls">
+          <label>Ngăn áp dụng lỗi:
+            <select id="faultSlotSelect">
+              <option value="1">Ngăn #1</option>
+              <option value="2">Ngăn #2</option>
+              <option value="3">Ngăn #3</option>
+              <option value="4" selected>Ngăn #4</option>
+              <option value="5">Ngăn #5</option>
+              <option value="6">Ngăn #6</option>
+            </select>
+          </label>
+        </div>
+        <div class="btn-grid">
+          <button class="btn btn-danger" onclick="injectScenario('thermal_runaway')">Tiêm Quá nhiệt / Cháy nổ</button>
+          <button class="btn btn-warn" onclick="injectScenario('bms_fault')">Tiêm Lỗi BMS / Lệch Cell</button>
+          <button class="btn btn-dark" onclick="injectScenario('wifi_loss')">Ngắt WiFi (Test Edge Fail-Safe)</button>
+          <button class="btn btn-secondary" onclick="injectScenario('restore_wifi')">Khôi phục WiFi</button>
+          <button class="btn btn-success" style="grid-column: span 2;" onclick="injectScenario('normal')">Đưa Cảm biến về Bình thường</button>
+        </div>
+        <p id="actionFeedback" class="feedback"></p>
+      </section>
+
+      <section class="panel">
+        <h2>3. ESP32 Serial Monitor (115200 baud)</h2>
+        <pre id="serialMonitor" class="serial"></pre>
+      </section>
+    </aside>
+  </main>
+
+  <script src="./sim_ui.js"></script>
+</body>
+</html>

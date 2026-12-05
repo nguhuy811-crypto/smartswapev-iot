@@ -1,16 +1,12 @@
-__pycache__/
-*.pyc
-*.pyo
-*.egg-info/
-.venv/
-venv/
-.env
-
-# Cơ sở dữ liệu sinh ra khi chạy (mỗi máy tự tạo + nạp dữ liệu mẫu)
-tier2-backend-server/data/
+bin/
+obj/
+.vs/
+*.user
+*.suo
+TestResults/
+data/
 *.db
 *.db-wal
 *.db-shm
-
-.DS_Store
-Thumbs.db
+.env
+dist/

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>SmartSwapEV.Web</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SmartSwapEV.Core\SmartSwapEV.Core.csproj" />
+    <ProjectReference Include="..\SmartSwapEV.HardwareSim\SmartSwapEV.HardwareSim.csproj" />
+  </ItemGroup>
+</Project>

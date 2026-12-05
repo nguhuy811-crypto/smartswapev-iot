@@ -1,9 +1,10 @@
-__pycache__/
-*.pyc
-tier2-backend-server/data/
+bin/
+obj/
+.vs/
+TestResults/
+data/
 *.db
 *.db-wal
 *.db-shm
+.git/
 tests/
-docs/
-.vscode/

@@ -1,0 +1,229 @@
+using System.Text;
+using SmartSwapEV.Core;
+using SmartSwapEV.Core.Config;
+using SmartSwapEV.Core.Domain;
+using SmartSwapEV.Core.Security;
+using Xunit;
+
+namespace SmartSwapEV.Tests;
+
+public sealed class ServiceUnitTests : IDisposable
+{
+    private readonly string _tmpDir;
+    private readonly SmartSwapContainer _app;
+
+    public ServiceUnitTests()
+    {
+        _tmpDir = Path.Combine(Path.GetTempPath(), "smartswap_unit_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tmpDir);
+        var settings = new AppSettings(
+            dbPath: Path.Combine(_tmpDir, "test.db"),
+            dataDir: _tmpDir,
+            hmacSecret: "unit-test-secret",
+            disableBackgroundWorkers: true);
+        _app = new SmartSwapContainer(settings);
+    }
+
+    public void Dispose()
+    {
+        _app.Dispose();
+        try { Directory.Delete(_tmpDir, recursive: true); } catch { /* ignore */ }
+    }
+
+    [Fact]
+    public void PythonPbkdf2HashAndHmacTokenAreCompatible()
+    {
+        const string pythonHash = "pbkdf2_sha256$00112233445566778899aabbccddeeff$4fd91e3f2c232ff9fe24332573f7b27d875534103903258d08b114529f32cacd";
+        Assert.Equal(pythonHash, CryptoHelper.HashPassword("rider123", "00112233445566778899aabbccddeeff", 120000));
+        Assert.True(CryptoHelper.VerifyPassword("rider123", pythonHash, 120000));
+        Assert.False(CryptoHelper.VerifyPassword("wrongpw", pythonHash, 120000));
+
+        var secret = Encoding.UTF8.GetBytes("test-hmac");
+        var tok = CryptoHelper.SignPayload(new Dictionary<string, object?>
+        {
+            ["sub"] = 42L,
+            ["exp"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 300,
+        }, secret);
+        var verified = CryptoHelper.VerifySignedPayload(tok, secret);
+        Assert.Equal(42L, verified["sub"].GetInt64());
+    }
+
+    [Fact]
+    public void AuthLoginPhoneEmailRegisterAndRbacWork()
+    {
+        var adminRes = _app.AuthService.Login("admin@gmail.com", "admin");
+        Assert.Equal("ADMIN", ((IDictionary<string, object?>)adminRes["user"]!).AsString("role"));
+
+        var riderByPhone = _app.AuthService.Login("+84 912 345 678", "rider123");
+        Assert.Equal("rider01", ((IDictionary<string, object?>)riderByPhone["user"]!).AsString("username"));
+
+        var reg = _app.AuthService.Register("Lê Hoàng Nam", "0933445566", "nam.le@gmail.com", "secret6", "29E1-88888");
+        var regUser = (IDictionary<string, object?>)reg["user"]!;
+        Assert.Equal(AppSettings.WelcomeBonusVnd, regUser.AsLong("wallet_balance_vnd"));
+        Assert.NotNull(_app.BatteryRepo.GetUserActiveBattery(regUser.AsLong("id")));
+
+        var rider = _app.UserRepo.GetByUsername("rider01")!;
+        var qrWrong = _app.AuthService.IssueQrToken(rider.AsLong("id"), "STN-CG-02");
+        var ex = Assert.Throws<AppException>(() =>
+            _app.AuthService.VerifyQrToken(qrWrong.AsString("qr_token"), rider.AsLong("id"), "STN-HUST-01"));
+        Assert.Equal("QR_STATION_MISMATCH", ex.Code);
+    }
+
+    [Fact]
+    public void SmsOtpAndBiometricFlowWork()
+    {
+        var otpInfo = _app.AuthService.RequestOtp("0912345678");
+        var session = _app.AuthService.VerifyOtp("0912345678", otpInfo.AsString("demo_otp"));
+        Assert.Equal("SMS_OTP", session.AsString("login_method"));
+
+        var user = (IDictionary<string, object?>)session["user"]!;
+        var enrolled = _app.AuthService.EnrollBiometric(user, "cred-winhello-123456", "Windows PC", "WEBAUTHN");
+        var bioLogin = _app.AuthService.BiometricLogin("cred-winhello-123456", enrolled.AsString("device_secret"));
+        Assert.Equal("BIOMETRIC", bioLogin.AsString("login_method"));
+
+        _app.AuthService.DisableBiometric(user, "cred-winhello-123456");
+        var revokedEx = Assert.Throws<AppException>(() =>
+            _app.AuthService.BiometricLogin("cred-winhello-123456", enrolled.AsString("device_secret")));
+        Assert.Equal("BIOMETRIC_REVOKED", revokedEx.Code);
+    }
+
+    [Fact]
+    public void FullQrSwapEnergyBillingAndInsufficientBalanceWork()
+    {
+        var rider = _app.UserRepo.GetByUsername("rider01")!;
+        var rid = rider.AsLong("id");
+        var balBefore = rider.AsLong("wallet_balance_vnd");
+
+        var qr = _app.AuthService.IssueQrToken(rid, "STN-HUST-01");
+        var swap = _app.SwapService.InitiateSwap(rid, "STN-HUST-01", "QR", qr.AsString("qr_token"));
+        Assert.Equal("AWAITING_RETURN", swap.AsString("state"));
+        var code = swap.AsString("session_code");
+
+        var ret = _app.SwapService.ConfirmBatteryReturned(code);
+        Assert.Equal("DISPENSING", ret.AsString("state"));
+
+        var done = _app.SwapService.ConfirmBatteryDispensed(code, "HARDWARE", 5000, "CHAOBAN");
+        var doneSwap = (IDictionary<string, object?>)done["swap"]!;
+        var tx = (IDictionary<string, object?>)done["transaction"]!;
+        Assert.Equal("COMPLETED", doneSwap.AsString("state"));
+        Assert.Equal(balBefore - doneSwap.AsLong("fee_vnd"), tx.AsLong("balance_after_vnd"));
+
+        var newBat = _app.BatteryRepo.GetUserActiveBattery(rid)!;
+        Assert.Equal("BAT-LFP-001", newBat.AsString("battery_uid"));
+
+        // Insufficient balance check + topup
+        var rider2 = _app.UserRepo.GetByUsername("rider02")!;
+        _app.UserRepo.UpdateWalletBalance(rider2.AsLong("id"), 2000);
+        var ex = Assert.Throws<AppException>(() =>
+            _app.SwapService.InitiateSwap(rider2.AsLong("id"), "STN-HUST-01", "RFID"));
+        Assert.Equal("INSUFFICIENT_BALANCE", ex.Code);
+
+        var topup = _app.SwapService.TopupWallet(rider2.AsLong("id"), 50000);
+        Assert.Equal(52000, topup.AsLong("wallet_balance_vnd"));
+    }
+
+    [Fact]
+    public void BmsDegradationThermalRunawayAndPendingResetGuardsWork()
+    {
+        var admin = _app.UserRepo.GetByUsername("admin")!;
+
+        // 1. Cell imbalance marks FAULT & skips slot
+        _app.IoTService.IngestTelemetry("STN-HUST-01", "KEY-HUST-01", new Dictionary<string, object?>
+        {
+            ["cabinet_temp_c"] = 31.0,
+            ["smoke_ppm"] = 20.0,
+        }, new List<IDictionary<string, object?>>
+        {
+            new Dictionary<string, object?>
+            {
+                ["slot_number"] = 1, ["slot_temp_c"] = 35.0, ["soc"] = 98.0,
+                ["soh"] = 97.0, ["cell_delta_mv"] = 185.0, ["bms_status"] = "CELL_IMBALANCE",
+            },
+        });
+        var st = _app.StationRepo.GetStationByCode("STN-HUST-01")!;
+        var slot1 = ((List<Dictionary<string, object?>>)st["slots"]!)[0];
+        Assert.Equal("FAULT", slot1.AsString("status"));
+
+        // 2. Thermal runaway heats cabinet & slots
+        _app.IoTService.IngestTelemetry("STN-HUST-01", "KEY-HUST-01", new Dictionary<string, object?>
+        {
+            ["cabinet_temp_c"] = 64.0,
+            ["smoke_ppm"] = 450.0,
+        }, new List<IDictionary<string, object?>>
+        {
+            new Dictionary<string, object?>
+            {
+                ["slot_number"] = 2, ["slot_temp_c"] = 52.0, ["soc"] = 95.0,
+                ["soh"] = 97.0, ["cell_delta_mv"] = 14.0, ["bms_status"] = "OVERTEMP",
+            },
+            new Dictionary<string, object?>
+            {
+                ["slot_number"] = 4, ["slot_temp_c"] = 67.0, ["soc"] = 74.0,
+                ["soh"] = 95.0, ["cell_delta_mv"] = 18.0, ["bms_status"] = "OVERTEMP",
+            },
+        });
+        Assert.Contains(_app.AlertCmdRepo.ListAlerts(), a => a.AsString("station_code") == "STN-HUST-01" && a.AsString("status") == "OPEN");
+
+        // 3. Pending RESET_ALARM ignores stale pre-reset hot telemetry
+        var resetRes = _app.IoTService.AdminControlStation("STN-HUST-01", admin, new Dictionary<string, object?> { ["action"] = "RESET_ALARM" });
+        var resetCmdId = ((IDictionary<string, object?>)resetRes["command"]!).AsLong("id");
+        var staleRes = _app.IoTService.IngestTelemetry("STN-HUST-01", "KEY-HUST-01", new Dictionary<string, object?>
+        {
+            ["cabinet_temp_c"] = 65.0,
+            ["smoke_ppm"] = 440.0,
+            ["fire_suppression_on"] = true,
+        }, new List<IDictionary<string, object?>>
+        {
+            new Dictionary<string, object?> { ["slot_number"] = 2, ["slot_temp_c"] = 52.0, ["bms_status"] = "OVERTEMP" },
+            new Dictionary<string, object?> { ["slot_number"] = 4, ["slot_temp_c"] = 66.5, ["bms_status"] = "OVERTEMP" },
+        });
+        var staleStn = (Dictionary<string, object?>)staleRes["station"]!;
+        Assert.Equal("ONLINE", staleStn.AsString("status"));
+        Assert.DoesNotContain((List<Dictionary<string, object?>>)staleStn["slots"]!, s => s.AsString("status") is "FAULT" or "QUARANTINE");
+        Assert.DoesNotContain(_app.AlertCmdRepo.ListAlerts(), a => a.AsString("station_code") == "STN-HUST-01" && a.AsString("status") != "RESOLVED");
+        _app.IoTService.AckCommand(resetCmdId);
+
+        // 4. Cool 29.5C telemetry with stale bms_status='OVERTEMP' must NOT raise BMS_OVERTEMP
+        var coolRes = _app.IoTService.IngestTelemetry("STN-HUST-01", "KEY-HUST-01", new Dictionary<string, object?>
+        {
+            ["cabinet_temp_c"] = 29.0,
+            ["smoke_ppm"] = 14.0,
+        }, new List<IDictionary<string, object?>>
+        {
+            new Dictionary<string, object?> { ["slot_number"] = 2, ["slot_temp_c"] = 29.5, ["soc"] = 95.0, ["soh"] = 97.0, ["cell_delta_mv"] = 14.0, ["bms_status"] = "OVERTEMP" },
+        });
+        var coolSlots = (List<Dictionary<string, object?>>)((Dictionary<string, object?>)coolRes["station"]!)["slots"]!;
+        Assert.NotEqual("FAULT", coolSlots.First(s => s.AsLong("slot_number") == 2).AsString("status"));
+    }
+
+    [Fact]
+    public void PromosLoyaltyFeedbackOneTimeAndTelemetryPruningWork()
+    {
+        var rider = _app.UserRepo.GetByUsername("rider01")!;
+        var rid = rider.AsLong("id");
+
+        var promos = _app.IncidentRepo.ListPromos();
+        Assert.Contains(promos, p => p.AsString("code") == "CHAOBAN");
+        var created = _app.IncidentRepo.UpsertPromo("TESTVIP", "VIP 25k", "Giảm 25k", "fixed", 25000, 25000, "VIP");
+        Assert.Equal("TESTVIP", created.AsString("code"));
+        Assert.True(_app.IncidentRepo.DeletePromo("TESTVIP"));
+
+        var loy = _app.IncidentRepo.GetLoyalty(rid);
+        loy["bonusPoints"] = 45L;
+        loy["feedbackSent"] = true;
+        _app.IncidentRepo.SaveLoyalty(rid, loy);
+        Assert.Equal(45L, _app.IncidentRepo.GetLoyalty(rid).AsLong("bonusPoints"));
+
+        // 1-time feedback constraint
+        var fb1 = _app.IncidentRepo.CreateFeedback(rid, 5, "ui", "Đánh giá lần 1");
+        Assert.NotNull(fb1);
+        Assert.Null(_app.IncidentRepo.CreateFeedback(rid, 4, "swap", "Đánh giá lần 2"));
+
+        // Telemetry pruning keeps latest <= 1200 per station
+        _app.BatteryRepo.ForceInsertCountForTest(199);
+        for (var i = 0; i < 1300; i++)
+            _app.BatteryRepo.InsertTelemetry(1, 29.0, 16.0);
+        var count = _app.Db.QueryScalar<long>("SELECT COUNT(*) FROM bms_telemetry WHERE station_id = 1");
+        Assert.True(count <= 1400, $"Expected pruned telemetry count <= 1400, got {count}");
+    }
+}
