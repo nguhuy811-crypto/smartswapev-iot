@@ -387,21 +387,42 @@ class TestThreeTiersEndToEnd(unittest.TestCase):
         t3 = self.tier3_url
         _, guest = http_json(f"{t3}/api/auth/guest", "POST", {})
         gtok = guest["token"]
+        _, rider = http_json(f"{t3}/api/auth/login", "POST", {"identifier": "0912345678", "password": "rider123"})
+        rtok = rider["token"]
         _, admin = http_json(f"{t3}/api/auth/login", "POST", {"identifier": "admin@gmail.com", "password": "admin"})
         atok = admin["token"]
+
+        status, mine0 = http_json(f"{t3}/api/feedback/me", token=gtok)
+        self.assertEqual(status, 200)
+        self.assertIsNone(mine0["feedback"])
 
         status, _ = http_json(f"{t3}/api/feedback", "POST", {"rating": 0, "comment": "x"}, gtok)
         self.assertEqual(status, 400)
         status, _ = http_json(f"{t3}/api/feedback", "POST", {"rating": 5, "category": "ui", "comment": "Giao diện rất đẹp"}, gtok)
         self.assertEqual(status, 201)
+
+        status, mine1 = http_json(f"{t3}/api/feedback/me", token=gtok)
+        self.assertEqual(status, 200)
+        self.assertEqual(mine1["feedback"]["rating"], 5)
+        self.assertEqual(mine1["feedback"]["comment"], "Giao diện rất đẹp")
+
+        # Mỗi tài khoản chỉ được gửi đánh giá 1 lần duy nhất
+        status, dup = http_json(f"{t3}/api/feedback", "POST", {"rating": 4, "category": "swap", "comment": "Gửi lại lần 2"}, gtok)
+        self.assertEqual(status, 409)
+        self.assertEqual(dup["code"], "FEEDBACK_ALREADY_SUBMITTED")
+
+        # Tài khoản khác vẫn gửi đánh giá 1 lần bình thường
+        status, _ = http_json(f"{t3}/api/feedback", "POST", {"rating": 5, "category": "swap", "comment": "Đổi pin rất nhanh và ổn định"}, rtok)
+        self.assertEqual(status, 201)
+
         status, _ = http_json(f"{t3}/api/feedback", token=gtok)
         self.assertEqual(status, 403)  # khách không xem được góp ý của người khác
         status, res = http_json(f"{t3}/api/feedback", token=atok)
         self.assertEqual(status, 200)
-        self.assertEqual(res["summary"]["count"], 1)
+        self.assertEqual(res["summary"]["count"], 2)
         self.assertEqual(res["summary"]["avg"], 5)
-        self.assertEqual(res["feedback"][0]["comment"], "Giao diện rất đẹp")
-        self.assertEqual(res["feedback"][0]["full_name"], guest["user"]["full_name"])
+        self.assertEqual(res["feedback"][1]["comment"], "Giao diện rất đẹp")
+        self.assertEqual(res["feedback"][1]["full_name"], guest["user"]["full_name"])
 
     def test_e2e_promos_loyalty_sim_proxy_and_cors(self) -> None:
         t3 = self.tier3_url

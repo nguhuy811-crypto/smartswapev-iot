@@ -272,13 +272,28 @@ class IncidentRepository:
         return clean
 
     # ---- feedback (góp ý & đánh giá của người dùng thử) ----
-    def create_feedback(self, user_id: int, rating: int, category: str, comment: str) -> dict:
+    def get_user_feedback(self, user_id: int) -> dict | None:
         with self.db.lock:
+            row = self.db.conn.execute(
+                "SELECT * FROM feedback WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_feedback(self, user_id: int, rating: int, category: str, comment: str) -> dict | None:
+        now = utc_now_iso()
+        with self.db.lock:
+            existing = self.db.conn.execute(
+                "SELECT id FROM feedback WHERE user_id = ? LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                return None
             cur = self.db.conn.execute(
                 "INSERT INTO feedback (user_id, rating, category, comment, created_at) VALUES (?, ?, ?, ?, ?)",
-                (user_id, rating, category, comment, utc_now_iso()),
+                (user_id, rating, category, comment, now),
             )
-            return {"id": cur.lastrowid, "rating": rating, "category": category, "comment": comment}
+            return {"id": cur.lastrowid, "user_id": user_id, "rating": rating, "category": category, "comment": comment, "created_at": now}
 
     def list_feedback(self, limit: int = 200) -> list[dict]:
         with self.db.lock:

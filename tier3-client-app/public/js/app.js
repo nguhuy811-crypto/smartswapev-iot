@@ -43,7 +43,7 @@ const state = {
   pos: { ...DEFAULT_POS, real: false },
   payMethod: "MOMO_QR", alarmSound: true, sse: null, lastCritAlert: 0, refreshing: false,
   pendingRefresh: false, pendingRender: false, savingLoyalty: 0,
-  adminOverview: null, chargeSliderVal: null, countCache: {}, incidents: [], autoDefault: false, notices: [], feedback: [], fbRating: 0,
+  adminOverview: null, chargeSliderVal: null, countCache: {}, incidents: [], autoDefault: false, notices: [], feedback: [], myFeedback: null, fbRating: 0,
   guideTab: "", calcKm: 25, selectedVoucher: "", promos: [], loyalty: null,
 };
 
@@ -174,7 +174,7 @@ async function refreshCore({ render = true } = {}) {
   state.refreshing = true;
   try {
     const prevSwap = state.activeSwap;
-    const [me, st, bat, sw, wal, al, ru, stats, bio, hist, nt, prRes, loyRes] = await Promise.all([
+    const [me, st, bat, sw, wal, al, ru, stats, bio, hist, nt, prRes, loyRes, myFbRes] = await Promise.all([
       apiFetch("/api/auth/me"), apiFetch("/api/stations"), apiFetch("/api/batteries"), apiFetch("/api/swaps"),
       apiFetch("/api/wallet"), apiFetch("/api/alerts"), apiFetch("/api/rules"), apiFetch("/api/stats/me"),
       apiFetch("/api/auth/biometric"),
@@ -182,12 +182,15 @@ async function refreshCore({ render = true } = {}) {
       apiFetch("/api/notices"),
       apiFetch("/api/promos").catch(() => null),
       apiFetch("/api/loyalty/me").catch(() => null),
+      !isAdmin() ? apiFetch("/api/feedback/me").catch(() => null) : Promise.resolve(null),
     ]);
+    if (!state.token) return;
     state.notices = nt.notices || [];
     state.user = me.user; state.activeBattery = me.active_battery; state.activeSwap = me.active_swap;
     state.stations = st.stations || []; state.batteries = bat.batteries || []; state.swaps = sw.swaps || [];
     state.wallet = wal; state.alerts = al.alerts || []; state.rules = ru.rules || []; state.stats = stats;
     state.devices = bio.devices || []; state.history = hist.history || [];
+    state.myFeedback = myFbRes && myFbRes.feedback ? myFbRes.feedback : null;
     if (prRes && Array.isArray(prRes.promos) && prRes.promos.length) {
       state.promos = prRes.promos;
       savePromos(prRes.promos);
@@ -196,7 +199,7 @@ async function refreshCore({ render = true } = {}) {
       state.loyalty = loyRes.loyalty;
       try { localStorage.setItem(loyaltyKey(), JSON.stringify(loyRes.loyalty)); } catch (_) {}
     }
-    if (isAdmin()) {
+    if (state.token && isAdmin()) {
       const [auditRes, ovRes, incRes, fbRes] = await Promise.all([
         apiFetch("/api/audit-logs"),
         apiFetch("/api/admin/overview"),
@@ -542,6 +545,7 @@ async function removeDevice(cid) {
 }
 function logout(silent) {
   state.token = ""; state.user = null; state.loyalty = null; state.selectedVoucher = ""; state.promos = [];
+  state.myFeedback = null; state.pendingRefresh = false; state.pendingRender = false;
   state.activeBattery = null; state.activeSwap = null;
   localStorage.removeItem("smartswapev_token");
   if (state.sse) { state.sse.close(); state.sse = null; }
@@ -1575,28 +1579,39 @@ PAGES.customers = () => `<div class="stack">${customersBase()}${feedbackAdmin()}
 PAGES.feedback = () => {
   if (isAdmin()) return feedbackAdmin();
   const cats = [["general", "Chung"], ["ui", "Giao diện"], ["swap", "Đổi pin"], ["wallet", "Ví & thanh toán"], ["bug", "Báo lỗi"]];
-  const l = getLoyalty();
+  const catNames = Object.fromEntries(cats);
+  const l = getLoyalty(), myFb = state.myFeedback;
+  const alreadySent = Boolean(myFb || l.feedbackSent);
   const hasGopy15 = (l.claimedVouchers || []).includes("GOPY15") && !(l.usedVouchers || []).includes("GOPY15");
-  const statusBanner = !l.feedbackRewarded
+  const statusBanner = !alreadySent
     ? `<div class="notice" style="margin-bottom:14px;padding:12px 14px"><div class="nt-ic" style="width:36px;height:36px;border-radius:11px">${icon("gift")}</div>
-        <div class="nt-main"><b>Quà cảm ơn lần đầu</b><span>Đánh giá kèm nhận xét ≥ 10 ký tự nhận ngay <b>+20 điểm</b> &amp; <b>Voucher GOPY15 (-15.000đ)</b>; đánh giá ≥ 4★ chi tiết (≥ 15 ký tự) thưởng thêm <b>+10.000đ</b> vào ví!</span></div></div>`
+        <div class="nt-main"><b>Quà cảm ơn duy nhất 1 lần</b><span>Mỗi tài khoản chỉ gửi đánh giá <b>1 lần</b>: nhận xét ≥ 10 ký tự nhận <b>+20 điểm</b> &amp; <b>Voucher GOPY15 (-15.000đ)</b>; từ 4★ &amp; ≥ 15 ký tự thưởng thêm <b>+10.000đ</b> vào ví!</span></div></div>`
     : `<div class="notice" style="margin-bottom:14px;padding:12px 14px"><div class="nt-ic" style="width:36px;height:36px;border-radius:11px;background:var(--primary);color:#04141a">${icon("check")}</div>
-        <div class="nt-main"><b>Đã nhận gói thưởng lần đầu (GOPY15)</b><span>Tiếp tục gửi góp ý chất lượng (≥ 10 ký tự) để nhận thêm <b>+5 điểm Tri ân</b> mỗi lượt!</span></div>
+        <div class="nt-main"><b>Bạn đã gửi đánh giá rồi</b><span>Mỗi tài khoản chỉ được đánh giá 1 lần duy nhất${l.feedbackRewarded ? " · Đã nhận gói thưởng tri ân" : ""}. Cảm ơn bạn đã góp ý cho SmartSwapEV!</span></div>
         ${hasGopy15 ? `<button class="btn btn-sm btn-primary" onclick="useVoucherNow('GOPY15')">Dùng mã GOPY15 →</button>` : `<button class="btn btn-sm btn-soft" onclick="go('rewards')">Xem kho ưu đãi →</button>`}</div>`;
+  const leftBody = alreadySent
+    ? `<div class="card" style="background:var(--surface-2);border:1px solid var(--border);padding:16px">
+        <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+          <span style="color:var(--warn);font-size:18px;letter-spacing:2px">${myFb ? stars(myFb.rating) : "★★★★★"}</span>
+          <span class="small muted">${myFb ? `${esc(catNames[myFb.category] || myFb.category)} · ${fmtTime(myFb.created_at)}` : "Đã lưu đánh giá"}</span>
+        </div>
+        <p style="margin:6px 0 0;font-size:14px;line-height:1.55;color:var(--text-1)">${myFb ? esc(myFb.comment || "(Không có nội dung nhận xét)") : "Đánh giá của tài khoản này đã được ghi nhận trên hệ thống."}</p>
+      </div>
+      <p class="small muted" style="margin:12px 0 0">🔒 Mỗi tài khoản chỉ được gửi đánh giá 1 lần duy nhất để đảm bảo công bằng phần thưởng.</p>`
+    : `<div class="stars" id="fbStars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${state.fbRating >= n ? "on" : ""}" onclick="setFbRating(${n})">★</button>`).join("")}</div>
+      <label class="field" style="margin-top:14px"><span>Chủ đề</span><select class="select" id="fbCat">${cats.map(([k, l2]) => `<option value="${k}">${l2}</option>`).join("")}</select></label>
+      <label class="field"><span>Nội dung góp ý</span><textarea class="input" id="fbText" rows="5" placeholder="Viết nhận xét từ 10–15 ký tự trở lên để nhận đủ phần thưởng trong 1 lượt đánh giá duy nhất..."></textarea></label>
+      <button class="btn btn-primary btn-block btn-lg" onclick="submitFeedback()">${icon("star")} Gửi đánh giá (1 lần duy nhất)</button>
+      <p class="small muted" style="margin:10px 0 0">Đánh giá kèm tên/SDT tài khoản của bạn sẽ được lưu trên hệ thống và chỉ gửi 1 lần/tài khoản.</p>`;
   return `<div class="grid-2"><div class="card"><div class="card-head"><div><h3>Đánh giá ứng dụng</h3><div class="sub">Bạn thấy SmartSwapEV thế nào? Góp ý của bạn giúp nhóm cải thiện.</div></div>
-      <span class="badge ${l.feedbackRewarded ? "b-green" : "b-warn"}">${l.feedbackRewarded ? "✔ Đã nhận thưởng" : "🎁 Có phần thưởng"}</span></div>
-    ${statusBanner}
-    <div class="stars" id="fbStars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${state.fbRating >= n ? "on" : ""}" onclick="setFbRating(${n})">★</button>`).join("")}</div>
-    <label class="field" style="margin-top:14px"><span>Chủ đề</span><select class="select" id="fbCat">${cats.map(([k, l2]) => `<option value="${k}">${l2}</option>`).join("")}</select></label>
-    <label class="field"><span>Nội dung góp ý</span><textarea class="input" id="fbText" rows="5" placeholder="Viết nhận xét từ 10–15 ký tự trở lên để mở khóa đủ phần thưởng..."></textarea></label>
-    <button class="btn btn-primary btn-block btn-lg" onclick="submitFeedback()">${icon("star")} Gửi đánh giá</button>
-    <p class="small muted" style="margin:10px 0 0">Đánh giá kèm tên/SDT tài khoản của bạn sẽ được nhóm phát triển đọc để đánh giá đồ án.</p></div>
+      <span class="badge ${alreadySent ? "b-green" : "b-warn"}">${alreadySent ? "✔ Đã gửi đánh giá" : "🎁 1 lần duy nhất"}</span></div>
+    ${statusBanner}${leftBody}</div>
     <div class="stack">
       <div class="card"><div class="card-head"><div><h3>Phần thưởng đánh giá</h3><div class="sub">Tặng tự động ngay khi góp ý hợp lệ</div></div><span class="badge b-green">Tức thì</span></div>
         <div class="onboard-list">
           <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "1"}</div><div class="is-main"><b>Chọn sao + nhận xét ≥ 10 ký tự</b><span class="small muted">Nhận +20 điểm Tri ân &amp; Voucher <code>GOPY15</code> giảm 15.000đ</span></div></div>
           <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "2"}</div><div class="is-main"><b>Đánh giá ≥ 4★ + nhận xét ≥ 15 ký tự</b><span class="small muted">Thưởng thêm +10.000đ cộng thẳng vào ví SmartSwapEV</span></div></div>
-          <div class="ob-item"><div class="ob-dot">+</div><div class="is-main"><b>Những lần góp ý tiếp theo</b><span class="small muted">Nhận thêm +5 điểm Tri ân khi nhận xét ≥ 10 ký tự</span></div></div>
+          <div class="ob-item ${alreadySent ? "done" : ""}"><div class="ob-dot">${alreadySent ? icon("check") : "🔒"}</div><div class="is-main"><b>Giới hạn 1 lượt / tài khoản</b><span class="small muted">Mỗi tài khoản chỉ được gửi đánh giá 1 lần duy nhất — hãy viết chi tiết ngay lượt đầu</span></div></div>
         </div>
       </div>
       <div class="card"><h3 style="margin-bottom:10px">Bạn có thể thử gì?</h3><ol class="small" style="line-height:1.9;color:var(--text-2);padding-left:18px;margin:0">
@@ -1606,12 +1621,14 @@ PAGES.feedback = () => {
 };
 function setFbRating(n) { state.fbRating = n; document.querySelectorAll("#fbStars button").forEach((b, i) => b.classList.toggle("on", i < n)); }
 async function submitFeedback() {
+  if (state.myFeedback || getLoyalty().feedbackSent) return toast("Mỗi tài khoản chỉ được gửi đánh giá 1 lần duy nhất", "info");
   try {
     const rating = state.fbRating;
     if (!rating || rating < 1 || rating > 5) return toast("Vui lòng chọn số sao từ 1 đến 5 ★", "warn");
     const category = $("fbCat").value;
     const comment = ($("fbText").value || "").trim();
-    await post("/api/feedback", { rating, category, comment });
+    const res = await post("/api/feedback", { rating, category, comment });
+    state.myFeedback = (res && res.feedback) ? res.feedback : { rating, category, comment, created_at: new Date().toISOString() };
     const l = getLoyalty();
     l.feedbackSent = true;
 
@@ -1641,26 +1658,17 @@ async function submitFeedback() {
         </div>
         <div class="stack"><button class="btn btn-primary btn-block btn-lg" onclick="closeModal();useVoucherNow('GOPY15')">Dùng mã GOPY15 đổi pin ngay</button>
           <button class="btn btn-soft btn-block" onclick="closeModal();go('rewards')">Xem kho ưu đãi</button></div></div>`);
-    } else if (!l.feedbackRewarded) {
+    } else {
       await saveLoyalty(l);
       state.fbRating = 0;
       if ($("fbText")) $("fbText").value = "";
-      toast("Cảm ơn bạn đã đánh giá! Hãy viết nhận xét từ 10 ký tự trở lên để nhận quà +20 điểm & mã GOPY15 (-15.000đ) 🎁", "info", 5500);
-      renderPage();
-    } else {
-      if (comment.length >= 10) {
-        l.bonusPoints = (l.bonusPoints || 0) + 5;
-        await saveLoyalty(l);
-        toast("Cảm ơn bạn đã tiếp tục góp ý! +5 điểm Tri ân 💚", "success", 4000);
-      } else {
-        await saveLoyalty(l);
-        toast("Cảm ơn bạn đã góp ý! 💚", "success");
-      }
-      state.fbRating = 0;
-      if ($("fbText")) $("fbText").value = "";
+      toast("Cảm ơn bạn đã gửi đánh giá! Đã ghi nhận lượt đánh giá duy nhất của tài khoản 💚", "success", 4500);
       renderPage();
     }
-  } catch (e) { toast(e.message, "error"); }
+  } catch (e) {
+    if (e && e.code === "FEEDBACK_ALREADY_SUBMITTED") await refreshCore();
+    toast(e.message, e && e.code === "FEEDBACK_ALREADY_SUBMITTED" ? "info" : "error");
+  }
 }
 
 function openAdminCredit(userId, fullName) {
@@ -1737,7 +1745,7 @@ PAGES.guide = () => {
     ["Nếu pin trả về bị quá nhiệt hoặc lệch cell thì sao?", "Hệ thống BMS kiểm tra ngay khi bạn đặt pin vào ngăn. Pin lệch cell / SoH thấp sẽ tự khóa sạc (FAULT), pin quá nhiệt sẽ bị cách ly (QUARANTINE) và gửi cảnh báo cho Admin."],
     ["Edge Fail-safe hoạt động thế nào khi trạm mất mạng?", "Vi điều khiển tại tủ hoạt động độc lập: khi nhiệt độ ≥ 60°C hoặc khói ≥ 380 ppm, tủ tự ngắt toàn bộ bộ sạc, bật quạt hút, còi báo và kích hoạt dập cháy ngay cả khi mất kết nối WiFi/4G."],
     ["Làm sao xem dạng điện thoại trên laptop hoặc đổi nền sáng/tối?", "Nhấn icon điện thoại 📱 ở thanh trên cùng (hoặc vào Tài khoản → Xem dạng điện thoại) để bật khung xem điện thoại; nhấn ☀️/🌙 để chuyển giao diện Sáng / Tối."],
-    ["Điểm Tri ân và mã giảm giá lưu ở đâu?", "Trong bản demo trên trình duyệt, lịch sử điểm danh, voucher và giao dịch được lưu cục bộ trên máy bạn. Có thể nhấn nút 'Đặt lại' ở góc dưới nếu muốn làm mới dữ liệu dùng thử."],
+    ["Điểm Tri ân và mã giảm giá lưu ở đâu?", "Điểm danh, điểm Tri ân, lịch sử đổi pin và kho voucher được đồng bộ trực tiếp theo tài khoản trên máy chủ (hoặc lưu cục bộ trên trình duyệt khi bạn mở bản demo tĩnh)."],
   ];
   const activeSteps = tab === "admin" ? adminSteps : riderSteps;
 
@@ -1787,9 +1795,10 @@ const DEFAULT_PROMOS = [
 ];
 const SPECIAL_VOUCHERS = {
   CHUYENCAN: { code: "CHUYENCAN", title: "Quà điểm danh 7 ngày — Giảm 15.000đ", desc: "Phần thưởng chuyên cần điểm danh đủ 7 ngày", type: "fixed", value: 15000, max: 15000, tag: "7 ngày" },
-  QUADIEM10: { code: "QUADIEM10", title: "Đổi điểm — Giảm 10.000đ", desc: "Đổi từ 30 điểm Tri ân", type: "fixed", value: 10000, max: 10000, tag: "Đổi điểm" },
-  QUADIEM25: { code: "QUADIEM25", title: "Đổi điểm — Giảm 25.000đ", desc: "Đổi từ 80 điểm Tri ân", type: "fixed", value: 25000, max: 25000, tag: "Đổi điểm" },
-  QUABIMAT: { code: "QUABIMAT", title: "Hộp quà bí mật — Giảm 12.000đ", desc: "Nhận từ Hộp quà Tri ân mỗi ngày", type: "fixed", value: 12000, max: 12000, tag: "Quà ngày" },
+  QUADIEM10: { code: "QUADIEM10", title: "Đổi điểm — Giảm 10.000đ", desc: "Đổi từ 120 điểm Tri ân", type: "fixed", value: 10000, max: 10000, tag: "Đổi điểm" },
+  QUADIEM15: { code: "QUADIEM15", title: "Đổi điểm — Giảm 15.000đ", desc: "Đổi từ 180 điểm Tri ân (~15 ngày tích điểm)", type: "fixed", value: 15000, max: 15000, tag: "Đổi điểm" },
+  QUADIEM25: { code: "QUADIEM25", title: "Đổi điểm — Giảm 25.000đ", desc: "Đổi từ 300 điểm Tri ân", type: "fixed", value: 25000, max: 25000, tag: "Đổi điểm" },
+  QUABIMAT: { code: "QUABIMAT", title: "Hộp quà may mắn — Giảm 10.000đ", desc: "Trúng tỷ lệ hiếm từ Hộp quà Tri ân mỗi ngày", type: "fixed", value: 10000, max: 10000, tag: "May mắn" },
   GOPY15: { code: "GOPY15", title: "Quà cảm ơn đánh giá — Giảm 15.000đ", desc: "Phần thưởng khi gửi góp ý chất lượng", type: "fixed", value: 15000, max: 15000, tag: "Góp ý" },
 };
 
@@ -1892,7 +1901,7 @@ function homePromoStrip() {
   return `<div class="promo-strip" onclick="go('rewards')">
     <div class="ps-ic">${icon("gift")}</div>
     <div style="flex:1;min-width:180px"><b>Tri ân Khách hàng · Hạng ${esc(info.tier)} (${info.points} điểm)</b>
-      <span>Bạn có <b>${avail.length} mã giảm giá</b>${canCheckin ? " · Hôm nay chưa điểm danh (+15 điểm)" : ""}${info.pct ? ` · Tự động giảm ${info.pct}% mỗi lượt đổi` : ""}</span></div>
+      <span>Bạn có <b>${avail.length} mã giảm giá</b>${canCheckin ? " · Hôm nay chưa điểm danh (+5 điểm)" : ""}${info.pct ? ` · Tự động giảm ${info.pct}% mỗi lượt đổi` : ""}</span></div>
     <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();go('rewards')">Mở kho ưu đãi →</button>
   </div>`;
 }
@@ -1901,13 +1910,10 @@ function doCheckin() {
   const l = getLoyalty(), today = todayDateStr();
   if (l.checkinDates.includes(today)) return toast("Hôm nay bạn đã điểm danh rồi!", "info");
   l.checkinDates.push(today);
-  l.bonusPoints = (l.bonusPoints || 0) + 15;
-  let extraMsg = "+15 điểm Tri ân";
-  if (l.checkinDates.length % 7 === 0) {
-    if (!l.claimedVouchers.includes("CHUYENCAN")) l.claimedVouchers.push("CHUYENCAN");
-    else l.usedVouchers = l.usedVouchers.filter((x) => x !== "CHUYENCAN");
-    extraMsg += " + Tặng Voucher CHUYENCAN (-15.000đ)!";
-  }
+  const isDay7 = l.checkinDates.length % 7 === 0;
+  const pts = isDay7 ? 15 : 5;
+  l.bonusPoints = (l.bonusPoints || 0) + pts;
+  const extraMsg = isDay7 ? "+15 điểm Tri ân (thưởng mốc 7 ngày!)" : "+5 điểm Tri ân";
   saveLoyalty(l);
   toast(`Điểm danh ngày #${l.checkinDates.length} thành công: ${extraMsg}`, "success", 4500);
   renderPage();
@@ -1916,22 +1922,29 @@ async function openDailyGift() {
   const l = getLoyalty(), today = todayDateStr();
   if (l.giftDate === today) return toast("Bạn đã mở Hộp quà Tri ân hôm nay rồi — quay lại vào ngày mai nhé!", "info");
   l.giftDate = today;
-  const roll = Math.floor(Math.random() * 3);
+  const r = Math.random();
   let title = "", desc = "";
-  if (roll === 0) {
-    try {
-      await post("/api/wallet/topup", { amount_vnd: 10000, payment_method: "DAILY_GIFT" });
-      title = "Lì xì +10.000 đ vào ví!"; desc = "Số tiền đã được cộng trực tiếp vào ví SmartSwapEV của bạn.";
-    } catch (_) {
-      l.bonusPoints += 30; title = "Tặng +30 điểm Tri ân!"; desc = "Điểm thưởng đã được cộng vào thẻ thành viên.";
-    }
-  } else if (roll === 1) {
+  if (r < 0.55) {
+    l.bonusPoints = (l.bonusPoints || 0) + 5;
+    title = "Tặng +5 điểm Tri ân!"; desc = "Điểm đã được cộng vào tài khoản — tích lũy mỗi ngày để đổi Voucher.";
+  } else if (r < 0.80) {
+    l.bonusPoints = (l.bonusPoints || 0) + 8;
+    title = "Tặng +8 điểm Tri ân!"; desc = "Điểm thưởng đã cộng vào thẻ thành viên SmartSwapEV của bạn.";
+  } else if (r < 0.88) {
+    l.bonusPoints = (l.bonusPoints || 0) + 12;
+    title = "Khá may mắn! +12 điểm Tri ân!"; desc = "Nhận thưởng điểm cao hôm nay — tiến gần hơn tới Voucher giảm giá.";
+  } else if (r < 0.95) {
     if (!l.claimedVouchers.includes("QUABIMAT")) l.claimedVouchers.push("QUABIMAT");
     else l.usedVouchers = l.usedVouchers.filter((x) => x !== "QUABIMAT");
-    title = "Voucher giảm 12.000 đ (QUABIMAT)"; desc = "Mã đã lưu vào Kho Voucher — áp dụng ngay khi đổi pin.";
+    title = "🍀 May mắn! Voucher giảm 10.000 đ (QUABIMAT)"; desc = "Tỷ lệ hiếm! Mã đã lưu vào Kho Voucher — áp dụng ngay khi đổi pin.";
   } else {
-    l.bonusPoints += 25;
-    title = "Tặng +25 điểm Tri ân!"; desc = "Điểm đã được cộng vào tài khoản để lên hạng & đổi quà.";
+    try {
+      await post("/api/wallet/topup", { amount_vnd: 10000, payment_method: "DAILY_GIFT" });
+      title = "🎊 Trúng lớn! Lì xì +10.000 đ vào ví!"; desc = "Cực kỳ may mắn! Số tiền đã được cộng trực tiếp vào ví SmartSwapEV của bạn.";
+    } catch (_) {
+      l.bonusPoints = (l.bonusPoints || 0) + 15;
+      title = "Tặng +15 điểm Tri ân!"; desc = "Điểm thưởng đã được cộng vào thẻ thành viên.";
+    }
   }
   await saveLoyalty(l);
   await refreshCore({ render: false });
@@ -1976,19 +1989,19 @@ function useVoucherNow(code) {
 }
 async function redeemReward(kind) {
   const info = memberTierInfo(), l = getLoyalty();
-  const cost = kind === "v10" ? 30 : kind === "topup15" ? 50 : 80;
+  const cost = kind === "v10" ? 120 : kind === "v15" ? 180 : kind === "topup15" ? 220 : 300;
   if (info.points < cost) return toast(`Cần ${cost} điểm (bạn đang có ${info.points} điểm)`, "warn");
   l.spentPoints = (l.spentPoints || 0) + cost;
   if (kind === "topup15") {
     try {
       await post("/api/wallet/topup", { amount_vnd: 15000, payment_method: "LOYALTY_REWARD" });
       await saveLoyalty(l);
-      toast("Đổi 50 điểm thành công! Đã cộng +15.000đ vào ví", "success", 4500);
+      toast("Đổi 220 điểm thành công! Đã cộng +15.000đ vào ví", "success", 4500);
       await refreshCore();
     } catch (e) { toast(e.message, "error"); }
     return;
   }
-  const code = kind === "v10" ? "QUADIEM10" : "QUADIEM25";
+  const code = kind === "v10" ? "QUADIEM10" : kind === "v15" ? "QUADIEM15" : "QUADIEM25";
   if (!l.claimedVouchers.includes(code)) l.claimedVouchers.push(code);
   else l.usedVouchers = l.usedVouchers.filter((x) => x !== code);
   await saveLoyalty(l);
@@ -2079,7 +2092,7 @@ PAGES.rewards = () => {
       <div class="kpis">
         <div class="kpi"><span>Chương trình đang chạy</span><b style="color:var(--primary)">${promos.length}</b></div>
         <div class="kpi"><span>Ưu đãi hạng Bạc / Vàng / KC</span><b>5% · 10% · 15%</b></div>
-        <div class="kpi"><span>Quà điểm danh &amp; Ngày</span><b>+15đ · 🎁</b></div>
+        <div class="kpi"><span>Quà điểm danh &amp; Ngày</span><b>+5đ · 🎁</b></div>
         <div class="kpi"><span>Thưởng giới thiệu bạn</span><b>20.000 đ</b></div>
       </div>
       <div class="grid-2">
@@ -2148,22 +2161,22 @@ PAGES.rewards = () => {
 
     <div class="grid-2">
       <div class="card">
-        <div class="card-head"><div><h3>Điểm danh Tri ân 7 ngày</h3><div class="sub">Mỗi ngày +15 điểm · Ngày 7 tặng voucher -15.000đ</div></div>
+        <div class="card-head"><div><h3>Điểm danh Tri ân 7 ngày</h3><div class="sub">Ngày 1–6: +5 điểm · Ngày 7 thưởng mốc +15 điểm</div></div>
           <span class="badge b-green">Đã điểm danh ${l.checkinDates.length} ngày</span></div>
         <div class="checkin-grid">
           ${[1, 2, 3, 4, 5, 6, 7].map((d) => `<div class="ck-day ${d <= streakCnt ? "done" : ""} ${d === 7 ? "bonus" : ""}">
-            <span>Ngày ${d}</span><b>${d === 7 ? "🎁 -15k" : "+15đ"}</b><span>${d <= streakCnt ? "✔" : "•"}</span>
+            <span>Ngày ${d}</span><b>${d === 7 ? "🎁 +15đ" : "+5đ"}</b><span>${d <= streakCnt ? "✔" : "•"}</span>
           </div>`).join("")}
         </div>
         <button class="btn ${checkedToday ? "btn-ghost" : "btn-primary"} btn-block" onclick="doCheckin()" ${checkedToday ? "disabled" : ""}>
-          ${checkedToday ? "✔ Hôm nay bạn đã điểm danh" : "Điểm danh hôm nay (+15 điểm)"}
+          ${checkedToday ? "✔ Hôm nay bạn đã điểm danh" : ((l.checkinDates.length + 1) % 7 === 0 ? "Điểm danh ngày 7 (+15 điểm)" : "Điểm danh hôm nay (+5 điểm)")}
         </button>
       </div>
       <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:14px">
         <div class="gift-box">
           <div class="gift-ic">🎁</div>
           <div style="flex:1;min-width:160px"><b style="font-size:15px">Hộp quà Tri ân mỗi ngày</b>
-            <p class="small muted" style="margin:4px 0 10px">Mở ngẫu nhiên lì xì +10.000đ vào ví, Voucher -12.000đ hoặc +25 điểm thưởng.</p>
+            <p class="small muted" style="margin:4px 0 10px">Chủ yếu nhận +5 đến +12 điểm Tri ân · Tỷ lệ hiếm trúng Voucher -10.000đ (7%) hoặc lì xì +10.000đ vào ví (5%).</p>
             <button class="btn btn-sm ${giftOpened ? "btn-ghost" : "btn-primary"}" onclick="openDailyGift()" ${giftOpened ? "disabled" : ""}>
               ${giftOpened ? "Đã mở quà hôm nay" : "✨ Mở hộp quà ngay"}
             </button>
@@ -2206,9 +2219,10 @@ PAGES.rewards = () => {
     <div class="grid-2">
       <div class="card"><div class="card-head"><div><h3>Đổi điểm Tri ân lấy quà</h3><div class="sub">Điểm khả dụng: <b>${info.points} điểm</b></div></div></div>
         <div class="onboard-list">
-          <div class="ob-item"><div class="ob-dot">🎫</div><div class="is-main"><b>Voucher giảm 10.000 đ (QUADIEM10)</b><span class="small muted">30 điểm · dùng khi đổi pin</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v10')">Đổi 30đ</button></div>
-          <div class="ob-item"><div class="ob-dot">💸</div><div class="is-main"><b>Nạp thẳng +15.000 đ vào Ví SmartSwap</b><span class="small muted">50 điểm · cộng tiền ngay lập tức</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('topup15')">Đổi 50đ</button></div>
-          <div class="ob-item"><div class="ob-dot">🏆</div><div class="is-main"><b>Voucher VIP giảm 25.000 đ (QUADIEM25)</b><span class="small muted">80 điểm · miễn phí hầu hết lượt đổi</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v25')">Đổi 80đ</button></div>
+          <div class="ob-item"><div class="ob-dot">🎫</div><div class="is-main"><b>Voucher giảm 10.000 đ (QUADIEM10)</b><span class="small muted">120 điểm · ~10 ngày điểm danh &amp; mở quà</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v10')">Đổi 120đ</button></div>
+          <div class="ob-item"><div class="ob-dot">🎟️</div><div class="is-main"><b>Voucher giảm 15.000 đ (QUADIEM15)</b><span class="small muted">180 điểm · ~15 ngày (nửa tháng) tích điểm</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v15')">Đổi 180đ</button></div>
+          <div class="ob-item"><div class="ob-dot">💸</div><div class="is-main"><b>Nạp thẳng +15.000 đ vào Ví SmartSwap</b><span class="small muted">220 điểm · cộng tiền ngay lập tức</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('topup15')">Đổi 220đ</button></div>
+          <div class="ob-item"><div class="ob-dot">🏆</div><div class="is-main"><b>Voucher VIP giảm 25.000 đ (QUADIEM25)</b><span class="small muted">300 điểm · miễn phí hầu hết lượt đổi</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v25')">Đổi 300đ</button></div>
         </div>
       </div>
       <div class="card"><div class="card-head"><div><h3>Ước tính tiết kiệm so với xe xăng</h3><div class="sub">Kéo thanh trượt theo quãng đường đi mỗi ngày của bạn</div></div></div>

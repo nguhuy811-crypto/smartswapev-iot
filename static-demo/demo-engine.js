@@ -1433,6 +1433,11 @@
         var nList = db.notices.filter(function (n) { return showAll || n.active; }).slice(0, 30);
         return { status: 200, data: { notices: clone(nList) } };
       }
+      if (path === "/api/feedback/me") {
+        var mfbu = requireAuth(headers);
+        var mine = db.feedback.find(function (f) { return f.user_id === mfbu.id; }) || null;
+        return { status: 200, data: { feedback: mine ? clone(mine) : null } };
+      }
       if (path === "/api/feedback") {
         requireAuth(headers, ["ADMIN"]);
         var items = db.feedback.slice(0, 200).map(function (f) {
@@ -1799,6 +1804,9 @@
       }
       if (path === "/api/feedback") {
         var fbu = requireAuth(headers);
+        if (db.feedback.some(function (f) { return f.user_id === fbu.id; })) {
+          throw AppError("Mỗi tài khoản chỉ được gửi đánh giá 1 lần duy nhất", 409, "FEEDBACK_ALREADY_SUBMITTED");
+        }
         var rating = parseInt(body.rating, 10) || 0;
         if (rating < 1 || rating > 5) throw AppError("Vui lòng chọn số sao từ 1 đến 5", 400, "INVALID_RATING");
         db.seq.feedback += 1;

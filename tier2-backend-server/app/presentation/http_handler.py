@@ -270,6 +270,11 @@ def make_handler(container: AppContainer):
                 self._send_json(200, {"loyalty": container.incident_repo.get_loyalty(user["id"])})
                 return
 
+            if path == "/api/feedback/me":
+                user = self._require_auth()
+                self._send_json(200, {"feedback": container.incident_repo.get_user_feedback(user["id"])})
+                return
+
             if path == "/api/feedback":
                 self._require_auth(roles=("ADMIN",))
                 items = container.incident_repo.list_feedback()
@@ -325,6 +330,8 @@ def make_handler(container: AppContainer):
                 fb = container.incident_repo.create_feedback(
                     user["id"], rating, str(body.get("category", "general"))[:30], str(body.get("comment", "")).strip()[:1000]
                 )
+                if fb is None:
+                    raise AppError("Mỗi tài khoản chỉ được gửi đánh giá 1 lần duy nhất", 409, "FEEDBACK_ALREADY_SUBMITTED")
                 container.alert_cmd_repo.add_audit_log("FEEDBACK_SUBMITTED", "USER", user["username"], {"rating": rating},
                                                        user["id"], user["username"])
                 container.sse_broker.publish("feedback", {"id": fb["id"], "rating": rating})
