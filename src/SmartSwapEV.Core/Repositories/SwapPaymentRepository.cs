@@ -81,6 +81,11 @@ public sealed class SwapPaymentRepository
             ? _db.QueryList(BaseSwapSelect + " WHERE sw.user_id = @p0 ORDER BY sw.id DESC LIMIT @p1", userId.Value, limit)
             : _db.QueryList(BaseSwapSelect + " ORDER BY sw.id DESC LIMIT @p0", limit);
 
+    public List<Dictionary<string, object?>> ListStalePendingSwaps(string cutoffIso) =>
+        _db.QueryList(
+            BaseSwapSelect + " WHERE sw.state IN ('INITIATED','AWAITING_RETURN') AND sw.updated_at < @p0 ORDER BY sw.id ASC",
+            cutoffIso);
+
     public Dictionary<string, object?>? UpdateSwap(long swapId, IDictionary<string, object?> updates)
     {
         lock (_db.SyncRoot)

@@ -15,11 +15,23 @@ public sealed class HeartbeatWatchdogService : BackgroundService
         if (_container.Settings.DisableBackgroundWorkers)
             return;
 
+        try
+        {
+            await Task.Delay(500, stoppingToken);
+            _container.SwapService.ExpireStaleSwaps();
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch { /* ignore startup sweep errors */ }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(AppSettings.WatchdogIntervalSeconds), stoppingToken);
+                _container.SwapService.ExpireStaleSwaps();
                 _container.IoTService.CheckHeartbeatTimeouts();
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

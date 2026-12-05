@@ -1058,3 +1058,8 @@ textarea.input { resize: vertical; font-family: inherit; }
 }
 .promo-strip b { display: block; font-size: 14px; }
 .promo-strip span { font-size: 12px; color: var(--text-2); }
+.card-collapse summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.card-collapse summary::-webkit-details-marker { display: none; }
+.card-collapse summary::after { content: "＋"; font-size: 18px; font-weight: 800; color: var(--primary); }
+.card-collapse[open] summary::after { content: "－"; }
+.card-collapse[open] .calc-box { margin-top: 14px; }

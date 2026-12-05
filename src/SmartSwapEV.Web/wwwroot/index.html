@@ -17,7 +17,7 @@
     Toàn bộ giao diện được dựng bằng JavaScript thuần trong /js/app.js:
       - renderAuth()        : màn hình đăng nhập (SĐT/Gmail, OTP SMS, Đăng ký, Vân tay)
       - PAGES.home/...      : các trang Trang chủ, Trạm, Đổi pin, Ví, Pin & BMS, An toàn, Tài khoản
-    Mọi lời gọi /api/* được app_main.py proxy sang Tầng 2 (Backend, cổng 8000).
+    Mọi lời gọi /api/* và SSE /api/stream kết nối trực tiếp tới máy chủ ASP.NET Core C# (.NET 10).
   -->
   <div id="app" class="app">
     <section id="authScreen" class="auth hidden"></section>

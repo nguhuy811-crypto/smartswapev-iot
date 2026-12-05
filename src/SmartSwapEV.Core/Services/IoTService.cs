@@ -498,10 +498,12 @@ public sealed class IoTService
                     fireSuppressionOn: false,
                     buzzerOn: false);
 
+                var hasActiveSwap = _swapRepo.GetActiveSwapForStation(stationId) is not null;
                 foreach (var s in _stationRepo.ListSlotsForStation(stationId))
                 {
                     var sid = s.AsLong("id");
                     var bid = s.AsNullableLong("battery_id");
+                    var curStatus = s.AsString("status");
                     if (bid.HasValue)
                     {
                         var bat = _batteryRepo.GetById(bid.Value);
@@ -513,18 +515,17 @@ public sealed class IoTService
                             ["soh"] = restoredSoh,
                             ["temp_c"] = 29.0,
                         });
-                        var curStatus = s.AsString("status");
-                        if (curStatus is SlotStatuses.Quarantine or SlotStatuses.Fault)
+                        if (curStatus is SlotStatuses.Quarantine or SlotStatuses.Fault || (curStatus == SlotStatuses.Reserved && !hasActiveSwap))
                         {
-                            var restored = bat is not null && bat.AsDouble("soc") >= 90 ? SlotStatuses.Ready : SlotStatuses.Charging;
-                            _stationRepo.UpdateSlot(sid, new Dictionary<string, object?> { ["status"] = restored, ["slot_temp_c"] = 29.0, ["lock_engaged"] = true });
+                            var restored = bat is not null && bat.AsDouble("soc") >= 80 ? SlotStatuses.Ready : SlotStatuses.Charging;
+                            _stationRepo.UpdateSlot(sid, new Dictionary<string, object?> { ["status"] = restored, ["slot_temp_c"] = 29.0, ["lock_engaged"] = true, ["door_closed"] = true, ["reserved_for_session_id"] = null });
                         }
                         else
                         {
                             _stationRepo.UpdateSlot(sid, new Dictionary<string, object?> { ["slot_temp_c"] = 29.0 });
                         }
                     }
-                    else if (s.AsString("status") is SlotStatuses.Quarantine or SlotStatuses.Fault)
+                    else if (curStatus is SlotStatuses.Quarantine or SlotStatuses.Fault || (curStatus == SlotStatuses.Reserved && !hasActiveSwap))
                     {
                         _stationRepo.UpdateSlot(sid, new Dictionary<string, object?>
                         {
@@ -532,6 +533,8 @@ public sealed class IoTService
                             ["slot_temp_c"] = 29.0,
                             ["charger_on"] = false,
                             ["lock_engaged"] = true,
+                            ["door_closed"] = true,
+                            ["reserved_for_session_id"] = null,
                         });
                     }
                 }

@@ -49,6 +49,8 @@ public sealed class SwapPaymentService
         if (method == "QR")
             _authService.VerifyQrToken(qrToken, userId, stationCode);
 
+        ExpireStaleSwaps();
+
         Dictionary<string, object?> swap = null!;
         Dictionary<string, object?> cmd = null!;
 
@@ -433,6 +435,72 @@ public sealed class SwapPaymentService
         _sseBroker.Publish("swap_update", cancelled);
         _sseBroker.Publish("command", cmdLock);
         return cancelled;
+    }
+
+    public int ExpireStaleSwaps(int timeoutMinutes = 10)
+    {
+        var cutoffIso = DateTime.UtcNow.AddMinutes(-timeoutMinutes).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        var expiredSwaps = new List<Dictionary<string, object?>>();
+        var commands = new List<Dictionary<string, object?>>();
+
+        lock (_db.SyncRoot)
+        {
+            var stale = _swapRepo.ListStalePendingSwaps(cutoffIso);
+            if (stale.Count == 0) return 0;
+
+            _db.RunInTransaction(() =>
+            {
+                foreach (var sw in stale)
+                {
+                    var returnSlot = _stationRepo.GetSlotById(sw.AsLong("return_slot_id"));
+                    var dispenseSlot = _stationRepo.GetSlotById(sw.AsLong("dispense_slot_id"));
+                    if (returnSlot is not null)
+                    {
+                        _stationRepo.UpdateSlot(returnSlot.AsLong("id"), new Dictionary<string, object?>
+                        {
+                            ["status"] = SlotStatuses.Empty,
+                            ["lock_engaged"] = true,
+                            ["door_closed"] = true,
+                            ["reserved_for_session_id"] = null,
+                        });
+                    }
+                    if (dispenseSlot is not null)
+                    {
+                        var dBatId = dispenseSlot.AsNullableLong("battery_id");
+                        var bat = dBatId.HasValue ? _batteryRepo.GetById(dBatId.Value) : null;
+                        var restoredStatus = bat is not null && bat.AsDouble("soc") >= 80 ? SlotStatuses.Ready : SlotStatuses.Charging;
+                        _stationRepo.UpdateSlot(dispenseSlot.AsLong("id"), new Dictionary<string, object?>
+                        {
+                            ["status"] = restoredStatus,
+                            ["lock_engaged"] = true,
+                            ["door_closed"] = true,
+                            ["reserved_for_session_id"] = null,
+                        });
+                    }
+                    var updated = _swapRepo.UpdateSwap(sw.AsLong("id"), new Dictionary<string, object?>
+                    {
+                        ["state"] = SwapStates.Cancelled,
+                    });
+                    if (updated is not null) expiredSwaps.Add(updated);
+
+                    var cmd = _alertCmdRepo.CreateCommand(
+                        sw.AsLong("station_id"), CommandTypes.LockSlot,
+                        returnSlot is not null ? (int)returnSlot.AsLong("slot_number") : null,
+                        new Dictionary<string, object?> { ["session_code"] = sw.AsString("session_code"), ["expired"] = true },
+                        "SYSTEM_WATCHDOG");
+                    commands.Add(cmd);
+
+                    _alertCmdRepo.AddAuditLog(
+                        "SWAP_AUTO_EXPIRED", "SWAP_SESSION", sw.AsString("session_code"),
+                        new Dictionary<string, object?> { ["station_code"] = sw.AsString("station_code"), ["timeout_minutes"] = timeoutMinutes },
+                        sw.AsNullableLong("user_id"), "SYSTEM_WATCHDOG");
+                }
+            });
+        }
+
+        foreach (var sw in expiredSwaps) _sseBroker.Publish("swap_update", sw);
+        foreach (var cmd in commands) _sseBroker.Publish("command", cmd);
+        return expiredSwaps.Count;
     }
 
     private Dictionary<string, object?> CreditWalletTx(

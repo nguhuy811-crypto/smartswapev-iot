@@ -226,4 +226,28 @@ public sealed class ServiceUnitTests : IDisposable
         var count = _app.Db.QueryScalar<long>("SELECT COUNT(*) FROM bms_telemetry WHERE station_id = 1");
         Assert.True(count <= 1400, $"Expected pruned telemetry count <= 1400, got {count}");
     }
+
+    [Fact]
+    public void StalePendingSwapAutoExpiresAndFreesStationSlots()
+    {
+        var ha = _app.UserRepo.GetByUsername("rider02")!;
+        var khoa = _app.UserRepo.GetByUsername("rider01")!;
+
+        // Rider02 initiates a swap on STN-HUST-01 (only 1 EMPTY slot initially) and abandons it
+        var sw1 = _app.SwapService.InitiateSwap(ha.AsLong("id"), "STN-HUST-01", "RFID");
+        Assert.Equal("AWAITING_RETURN", sw1.AsString("state"));
+
+        // Backdate updated_at past timeout
+        var oldIso = DateTime.UtcNow.AddMinutes(-20).ToString("yyyy-MM-ddTHH:mm:ssZ");
+        _app.Db.Execute("UPDATE swap_sessions SET updated_at = @p0 WHERE id = @p1", oldIso, sw1.AsLong("id"));
+
+        // Trigger expiry directly
+        var expired = _app.SwapService.ExpireStaleSwaps(10);
+        Assert.Equal(1, expired);
+        Assert.Equal("CANCELLED", _app.SwapRepo.GetSwapById(sw1.AsLong("id"))!.AsString("state"));
+
+        // Now Khoa can immediately initiate a swap on STN-HUST-01 without hitting NO_EMPTY_SLOT
+        var sw2 = _app.SwapService.InitiateSwap(khoa.AsLong("id"), "STN-HUST-01", "RFID");
+        Assert.Equal("AWAITING_RETURN", sw2.AsString("state"));
+    }
 }
