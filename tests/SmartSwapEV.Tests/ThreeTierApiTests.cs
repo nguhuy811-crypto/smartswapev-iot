@@ -84,6 +84,15 @@ public sealed class ThreeTierApiTests
         Assert.Equal(HttpStatusCode.OK, homeResp.StatusCode);
         Assert.Contains("SmartSwapEV", await homeResp.Content.ReadAsStringAsync());
 
+        using var noRedirectClient = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var simRedirect = await noRedirectClient.GetAsync("/sim");
+        Assert.Equal(HttpStatusCode.Redirect, simRedirect.StatusCode);
+        Assert.Equal("/sim/", simRedirect.Headers.Location?.ToString());
+
+        using var simResp = await noRedirectClient.GetAsync("/sim/");
+        Assert.Equal(HttpStatusCode.OK, simResp.StatusCode);
+        Assert.Contains("STN-HUST-01", await simResp.Content.ReadAsStringAsync());
+
         // 2. CORS headers on API + SSE headers
         using var corsResp = await client.GetAsync("/api/promos");
         Assert.Equal(HttpStatusCode.OK, corsResp.StatusCode);

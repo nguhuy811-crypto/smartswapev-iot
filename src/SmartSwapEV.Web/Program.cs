@@ -70,7 +70,15 @@ app.Use(async (ctx, next) =>
 });
 
 // Serve static SPA assets with no-cache on html/js/css (matching Tier 3 Python behavior)
-app.MapGet("/sim", () => Results.Redirect("/sim/"));
+app.Use(async (ctx, next) =>
+{
+    if (string.Equals(ctx.Request.Path.Value, "/sim", StringComparison.Ordinal))
+    {
+        ctx.Response.Redirect("/sim/");
+        return;
+    }
+    await next();
+});
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
