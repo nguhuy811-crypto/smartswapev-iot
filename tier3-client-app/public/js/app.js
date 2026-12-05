@@ -42,7 +42,7 @@ const state = {
   favorites: JSON.parse(localStorage.getItem(FAV_KEY) || "[]"),
   pos: { ...DEFAULT_POS, real: false },
   payMethod: "MOMO_QR", alarmSound: true, sse: null, lastCritAlert: 0, refreshing: false,
-  pendingRefresh: false, pendingRender: false, savingLoyalty: 0,
+  pendingRefresh: false, pendingRender: false, savingLoyalty: 0, refreshSeq: 0,
   adminOverview: null, chargeSliderVal: null, countCache: {}, incidents: [], autoDefault: false, notices: [], feedback: [], myFeedback: null, fbRating: 0,
   guideTab: "", calcKm: 25, selectedVoucher: "", promos: [], loyalty: null,
 };
@@ -171,6 +171,8 @@ async function refreshCore({ render = true } = {}) {
     state.pendingRender = state.pendingRender || render;
     return;
   }
+  const reqToken = state.token;
+  const reqSeq = ++state.refreshSeq;
   state.refreshing = true;
   try {
     const prevSwap = state.activeSwap;
@@ -184,7 +186,7 @@ async function refreshCore({ render = true } = {}) {
       apiFetch("/api/loyalty/me").catch(() => null),
       !isAdmin() ? apiFetch("/api/feedback/me").catch(() => null) : Promise.resolve(null),
     ]);
-    if (!state.token) return;
+    if (!state.token || state.token !== reqToken || state.refreshSeq !== reqSeq) return;
     state.notices = nt.notices || [];
     state.user = me.user; state.activeBattery = me.active_battery; state.activeSwap = me.active_swap;
     state.stations = st.stations || []; state.batteries = bat.batteries || []; state.swaps = sw.swaps || [];
@@ -199,13 +201,14 @@ async function refreshCore({ render = true } = {}) {
       state.loyalty = loyRes.loyalty;
       try { localStorage.setItem(loyaltyKey(), JSON.stringify(loyRes.loyalty)); } catch (_) {}
     }
-    if (state.token && isAdmin()) {
+    if (state.token === reqToken && state.refreshSeq === reqSeq && isAdmin()) {
       const [auditRes, ovRes, incRes, fbRes] = await Promise.all([
         apiFetch("/api/audit-logs"),
         apiFetch("/api/admin/overview"),
         apiFetch("/api/incidents"),
         apiFetch("/api/feedback"),
       ]);
+      if (!state.token || state.token !== reqToken || state.refreshSeq !== reqSeq) return;
       state.feedback = fbRes.feedback || []; state.feedbackSummary = fbRes.summary || {};
       state.auditLogs = auditRes.audit_logs || [];
       state.adminOverview = ovRes;
@@ -219,8 +222,12 @@ async function refreshCore({ render = true } = {}) {
       const done = state.swaps.find((s) => s.session_code === prevSwap.session_code && s.state === "COMPLETED");
       if (done) showReceipt(done);
     }
-  } catch (e) { console.warn("refreshCore", e); }
-  state.refreshing = false;
+  } catch (e) {
+    console.warn("refreshCore", e);
+  } finally {
+    if (state.refreshSeq === reqSeq) state.refreshing = false;
+  }
+  if (!state.token || state.token !== reqToken || state.refreshSeq !== reqSeq) return;
   if (render) renderChrome(), renderPage();
   if (state.pendingRefresh) {
     const nextRender = state.pendingRender;
@@ -545,7 +552,7 @@ async function removeDevice(cid) {
 }
 function logout(silent) {
   state.token = ""; state.user = null; state.loyalty = null; state.selectedVoucher = ""; state.promos = [];
-  state.myFeedback = null; state.pendingRefresh = false; state.pendingRender = false;
+  state.myFeedback = null; state.refreshSeq += 1; state.refreshing = false; state.pendingRefresh = false; state.pendingRender = false;
   state.activeBattery = null; state.activeSwap = null;
   localStorage.removeItem("smartswapev_token");
   if (state.sse) { state.sse.close(); state.sse = null; }
@@ -1031,12 +1038,13 @@ PAGES.swap = () => {
 
   const startCard = `<div class="card"><div class="card-head"><h3>Bắt đầu đổi pin</h3><span class="sub">QR động hoặc thẻ RFID</span></div>
     ${b ? `<div class="metric-list" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px"><div class="metric"><span>Pin hiện tại</span><b>${b.soc.toFixed(0)}%</b></div><div class="metric"><span>SoH</span><b>${b.soh.toFixed(0)}%</b></div><div class="metric"><span>Mã pin</span><b style="font-size:12px">${esc(b.battery_uid)}</b></div></div>`
+      : sw ? `<div class="hint-box">Pin cũ (<b>${esc(sw.returned_battery_uid || "")}</b>) đang trong phiên đổi <b>${esc(sw.session_code)}</b> — hãy hoàn tất bước lấy pin đầy ở khung Tiến trình bên cạnh.</div>`
       : `<div class="hint-box warn">Tài khoản này không có pin gắn trên xe nên không thể đổi pin. Hãy đăng nhập tài khoản khách (vd. Khoa 0912345678).</div>`}
     <label class="field"><span>Chọn trạm</span><select class="select" id="swapStation" onchange="state.swapStation=this.value;state.qr=null;renderPage()">${sortedStations().map((s) => `<option value="${s.station_code}" ${s.station_code === code ? "selected" : ""}>${esc(s.name)} · ${distKm(s).toFixed(1)} km · ${readyCount(s)} pin đầy</option>`).join("")}</select></label>
     ${est ? `<div class="swap-pair"><div class="sp"><b>${b.soc.toFixed(0)}%</b><span>Pin cũ</span></div><div class="arrow">${icon("arrowRight")}</div><div class="sp"><b style="color:var(--primary)">${est.soc.toFixed(0)}%</b><span>Pin mới (tốt nhất)</span></div></div>
       <div class="estimate"><span>Ước tính ${est.kwh.toFixed(2)} kWh${estDisc && estDisc.totalDisc > 0 ? ` <span class="badge b-green">Giảm ${fmtVnd(estDisc.totalDisc)}</span>` : ""}</span>
       <b>${estDisc && estDisc.totalDisc > 0 ? `<s class="muted small" style="margin-right:6px;font-weight:500">${fmtVnd(est.fee)}</s>` : ""}≈ ${fmtVnd(estDisc ? estDisc.finalFee : est.fee)}</b></div>
-      ${(!sw || sw.state !== "DISPENSING") ? voucherSelectHtml : ""}` : st ? `<div class="hint-box warn">Trạm này hiện không có pin đầy đạt chuẩn hoặc chưa tính được phí.</div>` : ""}
+      ${(!sw || sw.state !== "DISPENSING") ? voucherSelectHtml : ""}` : (b && st) ? `<div class="hint-box warn">Trạm này hiện không có pin đầy đạt chuẩn hoặc chưa tính được phí.</div>` : ""}
     ${state.qr ? `<div class="qr-card"><canvas id="qrCanvas" width="132" height="132"></canvas><div><div class="small muted">Mã hết hạn sau</div><div class="countdown" id="qrCountdown">${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}</div><div class="qr-token">${esc(state.qr.qr_token)}</div></div></div>` : ""}
     ${blocked ? `<div class="hint-box warn">⚠ Trạm này hiện ở trạng thái <b>${esc(VN[st.status] || st.status)}</b> nên tạm thời không nhận đổi pin. Vui lòng chọn trạm khác.</div>` : ""}
     <div class="ctl-grid mt"><button class="btn btn-ghost btn-lg" ${b ? "" : "disabled"} onclick="genQr()">${icon("qr")} ${state.qr ? "Tạo mã mới" : "Tạo mã QR"}</button>
