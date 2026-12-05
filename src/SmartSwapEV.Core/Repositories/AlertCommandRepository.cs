@@ -12,11 +12,13 @@ public sealed class AlertCommandRepository
 {
     private const string BaseAlertSelect = """
         SELECT a.*, st.station_code, st.name AS station_name,
-               s.slot_number, b.battery_uid
+               s.slot_number, b.battery_uid,
+               lu.full_name AS last_user_full_name, lu.phone AS last_user_phone
         FROM alerts a
         JOIN stations st ON a.station_id = st.id
         LEFT JOIN slots s ON a.slot_id = s.id
         LEFT JOIN batteries b ON a.battery_id = b.id
+        LEFT JOIN users lu ON b.last_user_id = lu.id
         """;
 
     private readonly SqliteDatabase _db;

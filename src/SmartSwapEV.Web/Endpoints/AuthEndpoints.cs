@@ -44,9 +44,6 @@ internal static class AuthEndpoints
             return EndpointHelpers.Json(200, c.AuthService.Login(identifier, password));
         });
 
-        app.MapPost("/api/auth/guest", (SmartSwapContainer c) =>
-            EndpointHelpers.Json(201, c.AuthService.Guest()));
-
         app.MapPost("/api/auth/register", async (HttpContext ctx, SmartSwapContainer c) =>
         {
             var body = await EndpointHelpers.ReadBodyAsync(ctx);
@@ -55,8 +52,17 @@ internal static class AuthEndpoints
                 body.AsString("phone"),
                 body.AsString("email"),
                 body.AsString("password"),
-                body.AsString("vehicle_plate"));
+                body.AsString("vehicle_plate"),
+                body.AsString("battery_uid"));
             return EndpointHelpers.Json(201, res);
+        });
+
+        app.MapPost("/api/users/me/battery", async (HttpContext ctx, SmartSwapContainer c) =>
+        {
+            var user = EndpointHelpers.RequireAuth(ctx, c);
+            var body = await EndpointHelpers.ReadBodyAsync(ctx);
+            var bat = c.AuthService.RegisterBatteryOnce(user, body.AsString("battery_uid"));
+            return EndpointHelpers.Json(201, new Dictionary<string, object?> { ["battery"] = bat });
         });
 
         app.MapPost("/api/auth/otp/request", async (HttpContext ctx, SmartSwapContainer c) =>

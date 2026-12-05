@@ -98,9 +98,28 @@ public sealed class ThreeTierApiTests
         Assert.Equal(HttpStatusCode.OK, corsResp.StatusCode);
         Assert.Equal("*", corsResp.Headers.GetValues("Access-Control-Allow-Origin").First());
 
-        // 3. Feedback 1-time enforcement
-        var (_, gBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/auth/guest", new { });
-        var gtok = gBody.GetProperty("token").GetString()!;
+        // 3. Guest mode removed & real registration requires 1-time battery_uid + 1-time feedback enforcement
+        var (gRemovedSt, _) = await HttpJsonAsync(client, HttpMethod.Post, "/api/auth/guest", new { });
+        Assert.Equal(HttpStatusCode.NotFound, gRemovedSt);
+
+        var (regSt, regBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/auth/register", new
+        {
+            full_name = "Khách Đăng Ký Thật",
+            phone = "0955667788",
+            email = "that.dangky@gmail.com",
+            password = "password1",
+            vehicle_plate = "29K1-55555",
+            battery_uid = "BAT-API-888",
+        });
+        Assert.Equal(HttpStatusCode.Created, regSt);
+        var gtok = regBody.GetProperty("token").GetString()!;
+        Assert.Equal(0, regBody.GetProperty("user").GetProperty("wallet_balance_vnd").GetInt64());
+        Assert.Equal(0, regBody.GetProperty("user").GetProperty("bonus_balance_vnd").GetInt64());
+
+        var (dupBatOnceSt, dupBatOnceBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/users/me/battery", new { battery_uid = "BAT-API-999" }, gtok);
+        Assert.Equal(HttpStatusCode.Conflict, dupBatOnceSt);
+        Assert.Equal("BATTERY_ALREADY_REGISTERED", dupBatOnceBody.GetProperty("code").GetString());
+
         var rtok = await LoginTokenAsync(client, "0912345678", "rider123");
         var atok = await LoginTokenAsync(client, "admin@gmail.com", "admin");
 
@@ -163,6 +182,21 @@ public sealed class ThreeTierApiTests
         }, rtok);
         Assert.Equal(HttpStatusCode.OK, dispSt);
         Assert.Equal("COMPLETED", dispBody.GetProperty("swap").GetProperty("state").GetString());
+
+        // Check battery custody history & bank withdrawal endpoints
+        var (histSt, histBody) = await HttpJsonAsync(client, HttpMethod.Get, "/api/batteries/BAT-LFP-011/history", token: atok);
+        Assert.Equal(HttpStatusCode.OK, histSt);
+        Assert.True(histBody.GetProperty("history").GetArrayLength() >= 2);
+
+        var (wdSt, wdBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/wallet/withdraw", new
+        {
+            bank_name = "Vietcombank",
+            account_number = "1903686868",
+            account_holder = "NGUYEN MINH KHOA",
+            amount_vnd = 20000,
+        }, rtok);
+        Assert.Equal(HttpStatusCode.OK, wdSt);
+        Assert.Equal("BANK_WITHDRAW", wdBody.GetProperty("transaction").GetProperty("payment_method").GetString());
 
         // 3. Promos CRUD + Loyalty PUT/GET
         var (pCreSt, _) = await HttpJsonAsync(client, HttpMethod.Post, "/api/promos", new

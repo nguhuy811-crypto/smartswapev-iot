@@ -23,6 +23,8 @@ public sealed class SqliteDatabase : IDisposable
             phone TEXT NOT NULL DEFAULT '',
             vehicle_plate TEXT NOT NULL DEFAULT '',
             wallet_balance_vnd INTEGER NOT NULL DEFAULT 0,
+            bonus_balance_vnd INTEGER NOT NULL DEFAULT 0,
+            battery_registered_once INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
         );
 
@@ -61,6 +63,9 @@ public sealed class SqliteDatabase : IDisposable
             bms_status TEXT NOT NULL DEFAULT 'OK',
             holder_type TEXT NOT NULL CHECK (holder_type IN ('SLOT', 'USER', 'STOCK')),
             holder_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            last_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            last_swap_session_id INTEGER REFERENCES swap_sessions(id) ON DELETE SET NULL,
+            last_returned_at TEXT,
             updated_at TEXT NOT NULL
         );
 
@@ -114,6 +119,10 @@ public sealed class SqliteDatabase : IDisposable
             dispense_soc REAL,
             energy_delta_wh REAL NOT NULL DEFAULT 0.0,
             fee_vnd INTEGER NOT NULL DEFAULT 0,
+            deposit_vnd INTEGER NOT NULL DEFAULT 0,
+            deposit_bonus_vnd INTEGER NOT NULL DEFAULT 0,
+            deposit_wallet_vnd INTEGER NOT NULL DEFAULT 0,
+            rejection_reason TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             completed_at TEXT
@@ -124,13 +133,35 @@ public sealed class SqliteDatabase : IDisposable
             tx_code TEXT NOT NULL UNIQUE,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             swap_session_id INTEGER REFERENCES swap_sessions(id) ON DELETE SET NULL,
-            tx_type TEXT NOT NULL CHECK (tx_type IN ('SWAP_PAYMENT', 'TOPUP', 'REFUND')),
+            tx_type TEXT NOT NULL CHECK (tx_type IN ('SWAP_PAYMENT', 'TOPUP', 'REFUND', 'WITHDRAW', 'BONUS', 'SWAP_DEPOSIT')),
+            balance_kind TEXT NOT NULL DEFAULT 'WALLET',
             amount_vnd INTEGER NOT NULL,
             balance_after_vnd INTEGER NOT NULL,
             payment_method TEXT NOT NULL,
             description TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS battery_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            battery_id INTEGER NOT NULL REFERENCES batteries(id) ON DELETE CASCADE,
+            battery_uid TEXT NOT NULL,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            swap_session_id INTEGER REFERENCES swap_sessions(id) ON DELETE SET NULL,
+            station_id INTEGER REFERENCES stations(id) ON DELETE SET NULL,
+            slot_number INTEGER,
+            action TEXT NOT NULL CHECK (action IN ('REGISTERED', 'RETURNED', 'DISPENSED', 'REJECTED_RETURN')),
+            soc REAL,
+            soh REAL,
+            temp_c REAL,
+            cell_delta_mv REAL,
+            bms_status TEXT NOT NULL DEFAULT 'OK',
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_battery_history_bat
+            ON battery_history(battery_id, id DESC);
 
         CREATE TABLE IF NOT EXISTS safety_rules (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -422,13 +453,78 @@ public sealed class SqliteDatabase : IDisposable
         var userCols = QueryList("PRAGMA table_info(users);").Select(r => r.AsString("name")).ToHashSet();
         if (!userCols.Contains("email"))
             Execute("ALTER TABLE users ADD COLUMN email TEXT;");
+        if (!userCols.Contains("bonus_balance_vnd"))
+            Execute("ALTER TABLE users ADD COLUMN bonus_balance_vnd INTEGER NOT NULL DEFAULT 0;");
+        if (!userCols.Contains("battery_registered_once"))
+            Execute("ALTER TABLE users ADD COLUMN battery_registered_once INTEGER NOT NULL DEFAULT 0;");
 
         Execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(LOWER(email)) WHERE email IS NOT NULL AND email <> '';");
         Execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone <> '';");
+        Execute("UPDATE users SET battery_registered_once = 1 WHERE battery_registered_once = 0 AND EXISTS (SELECT 1 FROM batteries b WHERE b.holder_user_id = users.id);");
 
         var stnCols = QueryList("PRAGMA table_info(stations);").Select(r => r.AsString("name")).ToHashSet();
         if (!stnCols.Contains("max_charge_current_a"))
             Execute("ALTER TABLE stations ADD COLUMN max_charge_current_a REAL NOT NULL DEFAULT 14.0;");
+
+        var batCols = QueryList("PRAGMA table_info(batteries);").Select(r => r.AsString("name")).ToHashSet();
+        if (!batCols.Contains("last_user_id"))
+            Execute("ALTER TABLE batteries ADD COLUMN last_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;");
+        if (!batCols.Contains("last_swap_session_id"))
+            Execute("ALTER TABLE batteries ADD COLUMN last_swap_session_id INTEGER REFERENCES swap_sessions(id) ON DELETE SET NULL;");
+        if (!batCols.Contains("last_returned_at"))
+            Execute("ALTER TABLE batteries ADD COLUMN last_returned_at TEXT;");
+        Execute("UPDATE batteries SET last_user_id = holder_user_id WHERE holder_user_id IS NOT NULL AND last_user_id IS NULL;");
+
+        var swCols = QueryList("PRAGMA table_info(swap_sessions);").Select(r => r.AsString("name")).ToHashSet();
+        if (!swCols.Contains("deposit_vnd"))
+            Execute("ALTER TABLE swap_sessions ADD COLUMN deposit_vnd INTEGER NOT NULL DEFAULT 0;");
+        if (!swCols.Contains("deposit_bonus_vnd"))
+            Execute("ALTER TABLE swap_sessions ADD COLUMN deposit_bonus_vnd INTEGER NOT NULL DEFAULT 0;");
+        if (!swCols.Contains("deposit_wallet_vnd"))
+            Execute("ALTER TABLE swap_sessions ADD COLUMN deposit_wallet_vnd INTEGER NOT NULL DEFAULT 0;");
+        if (!swCols.Contains("rejection_reason"))
+            Execute("ALTER TABLE swap_sessions ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT '';");
+
+        var txCols = QueryList("PRAGMA table_info(transactions);").Select(r => r.AsString("name")).ToHashSet();
+        var txSql = QueryOne("SELECT sql FROM sqlite_master WHERE type='table' AND name='transactions'")?.AsString("sql") ?? "";
+        if (!txSql.Contains("'WITHDRAW'", StringComparison.Ordinal) || !txCols.Contains("balance_kind"))
+        {
+            Execute("PRAGMA foreign_keys=OFF;");
+            try
+            {
+                RunInTransaction(() =>
+                {
+                    Execute("DROP TABLE IF EXISTS transactions_new;");
+                    Execute("""
+                        CREATE TABLE transactions_new (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            tx_code TEXT NOT NULL UNIQUE,
+                            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                            swap_session_id INTEGER REFERENCES swap_sessions(id) ON DELETE SET NULL,
+                            tx_type TEXT NOT NULL CHECK (tx_type IN ('SWAP_PAYMENT', 'TOPUP', 'REFUND', 'WITHDRAW', 'BONUS', 'SWAP_DEPOSIT')),
+                            balance_kind TEXT NOT NULL DEFAULT 'WALLET',
+                            amount_vnd INTEGER NOT NULL,
+                            balance_after_vnd INTEGER NOT NULL,
+                            payment_method TEXT NOT NULL,
+                            description TEXT NOT NULL,
+                            created_at TEXT NOT NULL
+                        );
+                        """);
+                    var kindExpr = txCols.Contains("balance_kind") ? "COALESCE(balance_kind, 'WALLET')" : "'WALLET'";
+                    Execute($"""
+                        INSERT INTO transactions_new (id, tx_code, user_id, swap_session_id, tx_type, balance_kind, amount_vnd, balance_after_vnd, payment_method, description, created_at)
+                        SELECT id, tx_code, user_id, swap_session_id, tx_type, {kindExpr}, amount_vnd, balance_after_vnd, payment_method, description, created_at
+                        FROM transactions;
+                        """);
+                    Execute("DROP TABLE transactions;");
+                    Execute("ALTER TABLE transactions_new RENAME TO transactions;");
+                });
+            }
+            finally
+            {
+                Execute("PRAGMA foreign_keys=ON;");
+            }
+        }
     }
 
     private void SeedDefaultPromos()
@@ -514,15 +610,15 @@ public sealed class SqliteDatabase : IDisposable
 
             var rider01Id = ExecuteInsert(
                 """
-                INSERT INTO users (username, password_hash, full_name, role, rfid_uid, phone, vehicle_plate, wallet_balance_vnd, created_at)
-                VALUES ('rider01', @p0, 'Nguyễn Minh Khoa', 'RIDER', 'A1B2C3D4', '0912345678', '29MD1-568.79', 250000, @p1)
+                INSERT INTO users (username, password_hash, full_name, role, rfid_uid, phone, vehicle_plate, wallet_balance_vnd, bonus_balance_vnd, battery_registered_once, created_at)
+                VALUES ('rider01', @p0, 'Nguyễn Minh Khoa', 'RIDER', 'A1B2C3D4', '0912345678', '29MD1-568.79', 250000, 0, 1, @p1)
                 """,
                 CryptoHelper.HashPassword("rider123", iterations: iters), now);
 
             var rider02Id = ExecuteInsert(
                 """
-                INSERT INTO users (username, password_hash, full_name, role, rfid_uid, phone, vehicle_plate, wallet_balance_vnd, created_at)
-                VALUES ('rider02', @p0, 'Trần Thu Hà', 'RIDER', 'E5F60718', '0987654321', '29MD2-123.45', 120000, @p1)
+                INSERT INTO users (username, password_hash, full_name, role, rfid_uid, phone, vehicle_plate, wallet_balance_vnd, bonus_balance_vnd, battery_registered_once, created_at)
+                VALUES ('rider02', @p0, 'Trần Thu Hà', 'RIDER', 'E5F60718', '0987654321', '29MD2-123.45', 120000, 0, 1, @p1)
                 """,
                 CryptoHelper.HashPassword("rider123", iterations: iters), now);
 
@@ -574,11 +670,20 @@ public sealed class SqliteDatabase : IDisposable
                     INSERT INTO batteries (
                         battery_uid, model_code, capacity_wh, nominal_voltage_v, soc, soh,
                         voltage_v, current_a, temp_c, cell_delta_mv, cycle_count, bms_status,
-                        holder_type, holder_user_id, updated_at
-                    ) VALUES (@p0, 'LFP-60V30Ah', @p1, 60.0, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12)
+                        holder_type, holder_user_id, last_user_id, updated_at
+                    ) VALUES (@p0, 'LFP-60V30Ah', @p1, 60.0, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p11, @p12)
                     """,
                     b.Uid, AppSettings.DefaultBatteryCapacityWh, b.Soc, b.Soh, b.V, b.A, b.T, b.Dv, b.Cyc, b.Bms, b.Holder, b.HolderUser, now);
                 batIds[b.Uid] = id;
+                if (b.HolderUser.HasValue)
+                {
+                    Execute(
+                        """
+                        INSERT INTO battery_history (battery_id, battery_uid, user_id, action, soc, soh, temp_c, cell_delta_mv, bms_status, note, created_at)
+                        VALUES (@p0, @p1, @p2, 'REGISTERED', @p3, @p4, @p5, @p6, @p7, 'Đăng ký pin ban đầu theo tài khoản xe', @p8)
+                        """,
+                        id, b.Uid, b.HolderUser.Value, b.Soc, b.Soh, b.T, b.Dv, b.Bms, now);
+                }
             }
 
             var hustSlots = new Dictionary<int, (string Status, long ChargerOn, double Temp, string? BatUid)>

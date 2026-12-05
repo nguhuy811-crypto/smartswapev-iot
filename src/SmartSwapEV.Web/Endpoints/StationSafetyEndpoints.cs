@@ -20,6 +20,27 @@ internal static class StationSafetyEndpoints
         app.MapGet("/api/batteries", (SmartSwapContainer c) =>
             EndpointHelpers.Json(200, new Dictionary<string, object?> { ["batteries"] = c.BatteryRepo.ListBatteries() }));
 
+        app.MapGet("/api/batteries/{uid}/history", (string uid, HttpContext ctx, SmartSwapContainer c) =>
+        {
+            var user = EndpointHelpers.RequireAuth(ctx, c);
+            var bat = c.BatteryRepo.GetByUid(uid)
+                ?? throw new AppException($"Không tìm thấy pin {uid}", 404, "BATTERY_NOT_FOUND");
+            var hist = c.BatteryRepo.ListBatteryHistory(bat.AsString("battery_uid"), 50);
+            if (user.AsString("role") != UserRoles.Admin)
+            {
+                var userId = user.AsLong("id");
+                var owns = bat.AsNullableLong("holder_user_id") == userId
+                           || hist.Any(h => h.AsNullableLong("user_id") == userId);
+                if (!owns)
+                    throw new AppException("Bạn không có quyền xem lịch sử viên pin này", 403, "FORBIDDEN");
+            }
+            return EndpointHelpers.Json(200, new Dictionary<string, object?>
+            {
+                ["battery"] = bat,
+                ["history"] = hist,
+            });
+        });
+
         app.MapGet("/api/telemetry/history", (HttpContext ctx, SmartSwapContainer c) =>
         {
             var stationCode = ctx.Request.Query["station_code"].FirstOrDefault() ?? "STN-HUST-01";

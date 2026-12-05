@@ -200,6 +200,17 @@ public sealed class IncidentRepository
     }
 
     // ---- Loyalty (per-user points, check-in streak, claimed/used vouchers) ----
+    private static Dictionary<string, string> MakeVoucherClaim(DateTime claimedUtc)
+    {
+        var c = claimedUtc.ToUniversalTime();
+        var e = c.AddDays(Config.AppSettings.VoucherExpiryDays);
+        return new Dictionary<string, string>
+        {
+            ["claimedAt"] = c.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+            ["expiresAt"] = e.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+        };
+    }
+
     public static Dictionary<string, object?> DefaultLoyalty() => new()
     {
         ["bonusPoints"] = 0L,
@@ -207,6 +218,10 @@ public sealed class IncidentRepository
         ["checkinDates"] = new List<string>(),
         ["claimedVouchers"] = new List<string> { "CHAOBAN" },
         ["usedVouchers"] = new List<string>(),
+        ["voucherClaims"] = new Dictionary<string, Dictionary<string, string>>
+        {
+            ["CHAOBAN"] = MakeVoucherClaim(DateTime.UtcNow),
+        },
         ["giftDate"] = "",
         ["refUsed"] = false,
         ["feedbackSent"] = false,
@@ -257,14 +272,56 @@ public sealed class IncidentRepository
         return clean;
     }
 
+    private static Dictionary<string, Dictionary<string, string>> ExtractVoucherClaims(object? raw, IReadOnlyList<string> claimedVouchers)
+    {
+        var result = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        if (raw is JsonElement je && je.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in je.EnumerateObject())
+            {
+                var code = prop.Name.Trim().ToUpperInvariant();
+                if (code.Length == 0 || code.Length > 24 || prop.Value.ValueKind != JsonValueKind.Object) continue;
+                var claimedRaw = prop.Value.TryGetProperty("claimedAt", out var cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
+                var dt = CryptoHelper.ParseUtcIso(claimedRaw);
+                if (dt == DateTime.MinValue) dt = DateTime.UtcNow;
+                result[code] = MakeVoucherClaim(dt);
+            }
+        }
+        else if (raw is IDictionary<string, object?> dict)
+        {
+            foreach (var (k, v) in dict)
+            {
+                var code = (k ?? "").Trim().ToUpperInvariant();
+                if (code.Length == 0 || code.Length > 24) continue;
+                string? claimedRaw = null;
+                if (v is IDictionary<string, object?> vd) claimedRaw = vd.AsString("claimedAt");
+                else if (v is IDictionary<string, string> vs && vs.TryGetValue("claimedAt", out var cr)) claimedRaw = cr;
+                else if (v is JsonElement ve && ve.ValueKind == JsonValueKind.Object && ve.TryGetProperty("claimedAt", out var cEl) && cEl.ValueKind == JsonValueKind.String)
+                    claimedRaw = cEl.GetString();
+                var dt = CryptoHelper.ParseUtcIso(claimedRaw);
+                if (dt == DateTime.MinValue) dt = DateTime.UtcNow;
+                result[code] = MakeVoucherClaim(dt);
+            }
+        }
+
+        foreach (var c in claimedVouchers)
+        {
+            if (!result.ContainsKey(c))
+                result[c] = MakeVoucherClaim(DateTime.UtcNow);
+        }
+        return result;
+    }
+
     private static Dictionary<string, object?> SanitizeLoyalty(IDictionary<string, object?> data)
     {
         var clean = DefaultLoyalty();
         clean["bonusPoints"] = Math.Max(0L, data.AsLong("bonusPoints", 0));
         clean["spentPoints"] = Math.Max(0L, data.AsLong("spentPoints", 0));
         clean["checkinDates"] = ExtractStringList(data.TryGetValue("checkinDates", out var ck) ? ck : null, new(), 20, 366, false);
-        clean["claimedVouchers"] = ExtractStringList(data.TryGetValue("claimedVouchers", out var cv) ? cv : null, new List<string> { "CHAOBAN" }, 24, 60, true);
+        var claimed = ExtractStringList(data.TryGetValue("claimedVouchers", out var cv) ? cv : null, new List<string> { "CHAOBAN" }, 24, 60, true);
+        clean["claimedVouchers"] = claimed;
         clean["usedVouchers"] = ExtractStringList(data.TryGetValue("usedVouchers", out var uv) ? uv : null, new(), 24, 60, true);
+        clean["voucherClaims"] = ExtractVoucherClaims(data.TryGetValue("voucherClaims", out var vc) ? vc : null, claimed);
         var gd = data.AsString("giftDate");
         clean["giftDate"] = gd.Length > 20 ? gd[..20] : gd;
         clean["refUsed"] = data.AsBool("refUsed");
@@ -273,6 +330,20 @@ public sealed class IncidentRepository
         var sv = data.AsString("selectedVoucher").Trim().ToUpperInvariant();
         clean["selectedVoucher"] = sv.Length > 24 ? sv[..24] : sv;
         return clean;
+    }
+
+    public bool IsVoucherExpired(long userId, string code)
+    {
+        var c = (code ?? "").Trim().ToUpperInvariant();
+        if (c.Length == 0) return false;
+        var loy = GetLoyalty(userId);
+        if (loy.TryGetValue("voucherClaims", out var vcObj) && vcObj is IDictionary<string, Dictionary<string, string>> claims && claims.TryGetValue(c, out var entry))
+        {
+            var exp = CryptoHelper.ParseUtcIso(entry.GetValueOrDefault("expiresAt"));
+            if (exp != DateTime.MinValue && exp <= DateTime.UtcNow)
+                return true;
+        }
+        return false;
     }
 
     public Dictionary<string, object?> SaveLoyalty(long userId, IDictionary<string, object?> data)

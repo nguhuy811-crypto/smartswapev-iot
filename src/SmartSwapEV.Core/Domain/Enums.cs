@@ -42,6 +42,7 @@ public static class SwapStates
     public const string Completed = "COMPLETED";
     public const string Cancelled = "CANCELLED";
     public const string Failed = "FAILED";
+    public const string Rejected = "REJECTED";
 }
 
 public static class AlertSeverities

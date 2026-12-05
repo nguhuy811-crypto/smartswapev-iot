@@ -12,6 +12,7 @@ public sealed class BatteryTelemetryRepository
     {
         "soc", "soh", "voltage_v", "current_a", "temp_c", "cell_delta_mv",
         "cycle_count", "bms_status", "holder_type", "holder_user_id",
+        "last_user_id", "last_swap_session_id", "last_returned_at",
     };
 
     private readonly SqliteDatabase _db;
@@ -25,10 +26,14 @@ public sealed class BatteryTelemetryRepository
             SELECT b.*,
                    u.username AS holder_username,
                    u.full_name AS holder_full_name,
+                   lu.username AS last_user_username,
+                   lu.full_name AS last_user_full_name,
+                   lu.phone AS last_user_phone,
                    s.slot_number,
                    st.station_code
             FROM batteries b
             LEFT JOIN users u ON b.holder_user_id = u.id
+            LEFT JOIN users lu ON b.last_user_id = lu.id
             LEFT JOIN slots s ON s.battery_id = b.id
             LEFT JOIN stations st ON s.station_id = st.id
             ORDER BY b.battery_uid ASC
@@ -38,7 +43,39 @@ public sealed class BatteryTelemetryRepository
         _db.QueryOne("SELECT * FROM batteries WHERE id = @p0", batteryId);
 
     public Dictionary<string, object?>? GetByUid(string batteryUid) =>
-        _db.QueryOne("SELECT * FROM batteries WHERE battery_uid = @p0", batteryUid);
+        _db.QueryOne("SELECT * FROM batteries WHERE UPPER(battery_uid) = UPPER(@p0)", batteryUid.Trim());
+
+    public void AddBatteryHistory(
+        long batteryId, string batteryUid, long? userId, long? swapSessionId,
+        long? stationId, int? slotNumber, string action,
+        double soc, double soh, double tempC, double cellDeltaMv, string bmsStatus, string note)
+    {
+        _db.Execute(
+            """
+            INSERT INTO battery_history (
+                battery_id, battery_uid, user_id, swap_session_id, station_id, slot_number,
+                action, soc, soh, temp_c, cell_delta_mv, bms_status, note, created_at
+            ) VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12, @p13)
+            """,
+            batteryId, batteryUid, userId, swapSessionId, stationId, slotNumber,
+            action, soc, soh, tempC, cellDeltaMv, bmsStatus, note, CryptoHelper.UtcNowIso());
+    }
+
+    public List<Dictionary<string, object?>> ListBatteryHistory(string batteryUid, int limit = 50) =>
+        _db.QueryList(
+            """
+            SELECT h.*, u.full_name AS user_full_name, u.phone AS user_phone, u.username,
+                   st.station_code, st.name AS station_name,
+                   sw.session_code
+            FROM battery_history h
+            LEFT JOIN users u ON h.user_id = u.id
+            LEFT JOIN stations st ON h.station_id = st.id
+            LEFT JOIN swap_sessions sw ON h.swap_session_id = sw.id
+            WHERE UPPER(h.battery_uid) = UPPER(@p0)
+            ORDER BY h.id DESC
+            LIMIT @p1
+            """,
+            batteryUid.Trim(), limit);
 
     public Dictionary<string, object?>? GetUserActiveBattery(long userId) =>
         _db.QueryOne(

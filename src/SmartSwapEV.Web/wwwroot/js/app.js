@@ -112,13 +112,14 @@ const BADGE = {
   ONLINE: "b-green", READY: "b-green", OK: "b-green", COMPLETED: "b-green", RESOLVED: "b-green",
   CHARGING: "b-blue", DISPENSING: "b-blue", ACKNOWLEDGED: "b-blue",
   RESERVED: "b-warn", AWAITING_RETURN: "b-warn", FAULT: "b-warn", WARNING: "b-warn", DEGRADED: "b-warn", CELL_IMBALANCE: "b-warn", MAINTENANCE: "b-warn",
-  EMERGENCY: "b-red", QUARANTINE: "b-red", CRITICAL: "b-red", OVERTEMP: "b-red", OFFLINE: "b-red", OPEN: "b-red", CANCELLED: "b-gray", EMPTY: "b-gray",
+  EMERGENCY: "b-red", QUARANTINE: "b-red", CRITICAL: "b-red", OVERTEMP: "b-red", OFFLINE: "b-red", OPEN: "b-red", REJECTED: "b-red", CANCELLED: "b-gray", EMPTY: "b-gray",
 };
 const VN = {
   ONLINE: "Hoạt động", OFFLINE: "Mất kết nối", EMERGENCY: "Khẩn cấp", MAINTENANCE: "Đang bảo trì", READY: "Sẵn sàng", CHARGING: "Đang sạc", EMPTY: "Trống",
-  RESERVED: "Đã giữ chỗ", FAULT: "Lỗi BMS", QUARANTINE: "Cách ly", OK: "Tốt", COMPLETED: "Hoàn tất", CANCELLED: "Đã hủy",
+  RESERVED: "Đã giữ chỗ", FAULT: "Lỗi BMS", QUARANTINE: "Cách ly", OK: "Tốt", COMPLETED: "Hoàn tất", CANCELLED: "Đã hủy", REJECTED: "Từ chối BMS",
   AWAITING_RETURN: "Chờ trả pin", DISPENSING: "Chờ lấy pin", OPEN: "Mới", ACKNOWLEDGED: "Đã xác nhận", RESOLVED: "Đã xử lý",
   CRITICAL: "Nghiêm trọng", WARNING: "Cảnh báo", DEGRADED: "Suy giảm", CELL_IMBALANCE: "Lệch cell", OVERTEMP: "Quá nhiệt",
+  REGISTERED: "Đăng ký ban đầu", RETURNED: "Trả pin vào tủ", DISPENSED: "Nhận pin đầy", REJECTED_RETURN: "Trả lại do lỗi BMS",
 };
 const badge = (s) => `<span class="badge ${BADGE[s] || "b-gray"}">${esc(VN[s] || s)}</span>`;
 
@@ -401,10 +402,10 @@ function renderAuth() {
         <label class="field"><span>Số điện thoại</span><div class="input-wrap">${icon("phone")}<input id="rgPhone" inputmode="tel" placeholder="09xx xxx xxx" required></div></label>
         <label class="field"><span>Biển số xe</span><div class="input-wrap"><input id="rgPlate" placeholder="29MD1-123.45"></div></label>
       </div>
+      <label class="field"><span>Mã số pin trên xe (nhập 1 lần duy nhất)</span><div class="input-wrap">${icon("battery")}<input id="rgBatUid" placeholder="VD: BAT-LFP-101" minlength="4" maxlength="32" required style="text-transform:uppercase"></div></label>
       <label class="field"><span>Gmail / Email</span><div class="input-wrap">${icon("mail")}<input id="rgEmail" type="email" placeholder="ten@gmail.com" required></div></label>
       <label class="field"><span>Mật khẩu (≥ 6 ký tự)</span><div class="input-wrap">${icon("lock")}<input id="rgPw" type="password" autocomplete="new-password" required>
         <button type="button" class="suffix" onclick="togglePw('rgPw')">${icon("eye")}</button></div></label>
-      <div class="check-row">${icon("gift")}<span>Tặng <b>50.000 đ</b> &amp; 1 pin LFP 60V sẵn sàng.</span></div>
       <button class="btn btn-primary btn-lg btn-block">Tạo tài khoản</button></form>`;
   }
 
@@ -421,9 +422,9 @@ function renderAuth() {
         <p class="hero-sub">Quét QR đổi pin nhanh, kiểm tra BMS tự động.</p>
         <div class="hero-features">
           <div class="hero-feature"><div class="hf-ic">${icon("qr")}</div><div><b>QR động / RFID</b>Hết hạn sau 5 phút</div></div>
-          <div class="hero-feature"><div class="hf-ic">${icon("cpu")}</div><div><b>Kiểm tra BMS</b>SoH, nhiệt, lệch cell</div></div>
-          <div class="hero-feature"><div class="hf-ic">${icon("shield")}</div><div><b>Chống cháy nổ</b>Cô lập ngăn lỗi tức thì</div></div>
-          <div class="hero-feature"><div class="hf-ic">${icon("wallet")}</div><div><b>Ví tự động</b>Trừ tiền theo kWh</div></div>
+          <div class="hero-feature"><div class="hf-ic">${icon("cpu")}</div><div><b>Kiểm tra BMS</b>Đạt chuẩn mới cho đổi</div></div>
+          <div class="hero-feature"><div class="hf-ic">${icon("shield")}</div><div><b>Truy vết pin</b>Ghi nhận người dùng gần nhất</div></div>
+          <div class="hero-feature"><div class="hf-ic">${icon("wallet")}</div><div><b>Ví &amp; Thưởng</b>Rút tiền ví về ngân hàng</div></div>
         </div>
       </div>
       <div class="hero-stats"><div><b>2</b><span>Trạm</span></div><div><b>12</b><span>Ngăn pin</span></div><div><b>24/7</b><span>Giám sát</span></div></div>
@@ -432,10 +433,8 @@ function renderAuth() {
       <div class="row-between" style="margin-bottom:18px"><div class="brand" style="padding:0"><div class="brand-logo" style="width:36px;height:36px;font-size:17px">⚡</div><div class="brand-name">SmartSwapEV</div></div>
         <div style="display:flex;gap:8px;align-items:center"><button type="button" class="btn btn-sm btn-ghost" onclick="openQuickGuide()">${icon("help")} Hướng dẫn</button><button class="icon-btn" onclick="toggleTheme()">${icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon")}</button></div></div>
       <h2>${tab === "register" ? "Tạo tài khoản" : "Đăng nhập"}</h2>
-      <p class="lead">${tab === "register" ? "Tạo tài khoản trong 30 giây." : "Bằng SĐT hoặc Gmail."}</p>
+      <p class="lead">${tab === "register" ? "Nhập thông tin và mã số pin trên xe (1 lần)." : "Bằng SĐT hoặc Gmail đã đăng ký."}</p>
       ${bioBlock}
-      <button type="button" class="btn btn-primary btn-block btn-lg" onclick="guestLogin()" style="margin-bottom:6px">🚀 Dùng thử ngay</button>
-      <div class="small muted" style="text-align:center;margin-bottom:16px">Tặng 50.000đ + 1 pin · không cần đăng ký</div>
       <div class="seg">${tabs.map(([k, ic, l]) => `<button class="${tab === k ? "active" : ""}" onclick="setAuthTab('${k}')">${icon(ic)}${l}</button>`).join("")}</div>
       ${form}
       <p id="authError" class="small" style="color:var(--danger);min-height:18px;margin:10px 0 0"></p>
@@ -454,15 +453,6 @@ function authError(m) { const e = $("authError"); if (e) e.textContent = m || ""
 function fillDemo(id, pw) {
   state.authTab = "password"; renderAuth();
   $("lgId").value = id; $("lgPw").value = pw; $("lgPw").focus();
-}
-async function guestLogin() {
-  authError("");
-  try {
-    const res = await post("/api/auth/guest");
-    localStorage.setItem(LAST_ID_KEY, res.user.phone);
-    await startSession(res);
-    toast(`Chào mừng ${res.user.full_name}! Đã tạo tài khoản dùng thử riêng cho bạn`, "success", 5000);
-  } catch (e) { authError(e.message); }
 }
 async function doPasswordLogin(ev) {
   ev.preventDefault(); authError(""); const btn = $("lgBtn"); btn.disabled = true; btn.textContent = "Đang đăng nhập…";
@@ -502,11 +492,18 @@ async function doOtpVerify(ev) {
 async function doRegister(ev) {
   ev.preventDefault(); authError("");
   try {
-    const res = await post("/api/auth/register", { full_name: $("rgName").value, phone: $("rgPhone").value, email: $("rgEmail").value, password: $("rgPw").value, vehicle_plate: $("rgPlate").value });
+    const res = await post("/api/auth/register", {
+      full_name: $("rgName").value,
+      phone: $("rgPhone").value,
+      email: $("rgEmail").value,
+      password: $("rgPw").value,
+      vehicle_plate: $("rgPlate").value,
+      battery_uid: $("rgBatUid").value,
+    });
     localStorage.setItem(LAST_ID_KEY, res.user.phone);
     await startSession(res);
-    openModal(`<div class="modal-center"><div class="success-ic">${icon("gift")}</div><h3>Chào mừng ${esc(res.user.full_name)}!</h3>
-      <p class="muted" style="font-size:14px;line-height:1.6">Tài khoản đã được tạo. Bạn nhận <b style="color:var(--primary)">${fmtVnd(res.welcome_bonus_vnd)}</b> vào ví và 1 pin LFP 60V đã gắn trên xe.</p>
+    openModal(`<div class="modal-center"><div class="success-ic">${icon("check")}</div><h3>Chào mừng ${esc(res.user.full_name)}!</h3>
+      <p class="muted" style="font-size:14px;line-height:1.6">Tài khoản đã được tạo và liên kết pin <b style="color:var(--primary)">${esc(res.battery_uid || "")}</b>. Hãy nạp tiền vào ví để bắt đầu đổi pin.</p>
       <button class="btn btn-primary btn-lg btn-block" onclick="closeModal();maybeOfferBiometric()">Bắt đầu</button></div>`);
   } catch (e) { authError(e.message); }
 }
@@ -793,8 +790,9 @@ function riderHomePage() {
           <div class="metric"><span>Điện áp</span><b>${b.voltage_v.toFixed(1)} V</b></div><div class="metric"><span>Mã pin</span><b style="font-size:13px">${esc(b.battery_uid)}</b></div></div></div>
           <button class="btn btn-primary btn-block mt" onclick="go('swap')">${icon("swap")} Đổi pin ngay</button>`
         : `<div class="empty">${icon("battery", "ic")}<br>Chưa có pin gắn trên xe</div>`}</div>
-      <div class="wallet-card"><div><div class="w-label">Ví SmartSwap</div><div class="w-balance">${cnt("wal", state.wallet.wallet_balance_vnd || 0, { vnd: true })}</div><div class="chip-ic"></div></div>
-        <div class="w-row"><span class="small" style="opacity:.85">${esc(u.vehicle_plate || "—")}</span><button class="btn btn-sm" onclick="go('wallet')">${icon("plus")} Nạp tiền</button></div></div>
+      <div class="wallet-card"><div><div class="w-label">Tiền ví · Rút ngân hàng được</div><div class="w-balance">${cnt("wal", state.wallet.wallet_balance_vnd || 0, { vnd: true })}</div>
+        <div class="hero-chip" style="margin-top:6px">🎁 Tiền thưởng: ${fmtVnd(state.wallet.bonus_balance_vnd || 0)}</div></div>
+        <div class="w-row"><span class="small" style="opacity:.85">${esc(u.vehicle_plate || "—")}</span><button class="btn btn-sm" onclick="go('wallet')">${icon("wallet")} Quản lý ví</button></div></div>
     </div>
     <div class="quick-actions">
       <div class="qa" onclick="go('swap')"><div class="qa-ic b-green">${icon("qr")}</div>Quét QR</div>
@@ -1065,13 +1063,15 @@ PAGES.swap = () => {
     <div class="stepper">${SWAP_STEPS.map(([t, d], i) => `<div class="step ${i < active ? "done" : i === active ? "active" : ""}"><div class="s-dot">${i < active ? icon("check") : i + 1}</div><div><b>${t}</b><span>${d}</span></div></div>`).join("")}</div>
     ${sw ? `<div class="hint-box mt"><b>${esc(sw.session_code)}</b> · ${esc(sw.station_code)} · ${sw.auth_method}<br>Trả <b>${esc(sw.returned_battery_uid)}</b> → #${sw.return_slot_number} · Nhận <b>${esc(sw.dispensed_battery_uid)}</b> ← #${sw.dispense_slot_number}</div>
       ${dispCalc ? `${voucherSelectHtml}<div class="estimate" style="margin:6px 0 12px"><span>${dispCalc.totalDisc > 0 ? `Giảm ${esc(dispCalc.label)} (-${fmtVnd(dispCalc.totalDisc)})` : "Thanh toán"}</span><b>${fmtVnd(dispCalc.finalFee)}</b></div>` : ""}
-      <div class="ctl-grid">${sw.state === "AWAITING_RETURN" ? `<button class="btn btn-warn" ${state.swapBusy ? "disabled" : ""} onclick="stepReturn('${sw.session_code}')">Đặt pin cũ vào tủ</button><button class="btn btn-ghost" ${state.swapBusy ? "disabled" : ""} onclick="cancelSwap('${sw.session_code}')">Hủy phiên</button>`
+      <div class="ctl-grid">${sw.state === "AWAITING_RETURN" ? `<button class="btn btn-warn" ${state.swapBusy ? "disabled" : ""} onclick="stepReturn('${sw.session_code}')">Đặt pin cũ vào tủ</button><button class="btn btn-ghost" ${state.swapBusy ? "disabled" : ""} onclick="stepReturnFault('${sw.session_code}')">Thử pin cũ lỗi BMS</button><button class="btn btn-ghost" style="grid-column:1/-1" ${state.swapBusy ? "disabled" : ""} onclick="cancelSwap('${sw.session_code}')">Hủy phiên (hoàn tạm giữ)</button>`
         : sw.state === "DISPENSING" ? `<button class="btn btn-primary" style="grid-column:1/-1" ${state.swapBusy ? "disabled" : ""} onclick="stepDispense('${sw.session_code}')">Lấy pin đầy &amp; Thanh toán${dispCalc ? " (" + fmtVnd(dispCalc.finalFee) + ")" : ""}</button>` : ""}</div>`
       : `<div class="empty">${icon("qr", "ic")}<br>Bấm <b>Quét &amp; bắt đầu</b> để mở ngăn tủ</div>`}</div>`;
 
   return `<div class="stack"><div class="grid-2">${startCard}${progress}</div>
     <div class="card"><div class="card-head"><h3>Lịch sử đổi pin</h3><span class="sub">${state.swaps.length} phiên</span></div>
-      ${state.swaps.length ? `<div class="table-wrap"><table><thead><tr><th>Mã phiên</th><th>Khách</th><th>Trạm</th><th>Xác thực</th><th>SoC</th><th>Năng lượng</th><th>Phí</th><th>Trạng thái</th></tr></thead><tbody>${state.swaps.map((s) => `<tr><td><b>${esc(s.session_code)}</b></td><td>${esc(s.full_name)}</td><td>${esc(s.station_code)}</td><td>${s.auth_method}</td><td>${s.return_soc != null ? s.return_soc.toFixed(0) : "-"}% → ${s.dispense_soc != null ? s.dispense_soc.toFixed(0) : "-"}%</td><td>${fmtKwh(s.energy_delta_wh)}</td><td><b>${fmtVnd(s.fee_vnd)}</b></td><td>${badge(s.state)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Chưa có lịch sử</div>`}</div></div>`;
+      ${state.swaps.length ? `<div class="table-wrap"><table><thead><tr><th>Mã phiên</th><th>Khách</th><th>Trạm</th><th>Cất pin → Lấy pin</th><th>SoC</th><th>Năng lượng</th><th>Phí</th><th>Trạng thái</th></tr></thead><tbody>${state.swaps.map((s) => `<tr><td><b>${esc(s.session_code)}</b></td><td>${esc(s.full_name)}</td><td>${esc(s.station_code)}</td>
+        <td>${s.state === "REJECTED" ? `<span style="color:var(--danger)">Trả lại <b>${esc(s.returned_battery_uid || "-")}</b></span><br><span class="small muted">${esc(s.rejection_reason || "Lỗi BMS")}</span>` : `<b>${esc(s.returned_battery_uid || "-")}</b> → <b>${esc(s.dispensed_battery_uid || "-")}</b>`}</td>
+        <td>${s.return_soc != null ? s.return_soc.toFixed(0) : "-"}% → ${s.dispense_soc != null ? s.dispense_soc.toFixed(0) : "-"}%</td><td>${fmtKwh(s.energy_delta_wh)}</td><td><b>${fmtVnd(s.fee_vnd)}</b></td><td>${badge(s.state)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Chưa có lịch sử</div>`}</div></div>`;
 };
 AFTER.swap = () => {
   if (state.qr) drawQr(state.qr.qr_token);
@@ -1107,10 +1107,34 @@ async function startSwap() {
   } catch (e) { toast(e.message, "error"); }
   finally { state.swapBusy = false; renderPage(); }
 }
+function showRejectedModal(sw) {
+  openModal(`<div class="modal-center"><div class="success-ic" style="background:linear-gradient(135deg,#fb5d6d,#e11d48);color:#fff">${icon("alert")}</div>
+    <h3>Pin trả lại không đạt yêu cầu</h3>
+    <p class="muted" style="font-size:13.5px;line-height:1.55;margin-bottom:14px">Hệ thống BMS phát hiện <b>${esc(sw.rejection_reason || "pin lỗi")}</b> trên pin <b>${esc(sw.returned_battery_uid || "")}</b>.</p>
+    <div style="text-align:left">
+      <div class="receipt-row"><span>Trạng thái tủ</span><b>Đã mở cửa trả lại pin cũ</b></div>
+      <div class="receipt-row"><span>Hoàn tiền tạm giữ</span><b style="color:var(--primary)">+${fmtVnd(sw.refunded_vnd || sw.deposit_vnd || 0)}</b></div>
+    </div>
+    <button class="btn btn-primary btn-block mt" onclick="closeModal()">Đã hiểu</button></div>`);
+}
 async function stepReturn(c) {
   if (state.swapBusy) return;
   state.swapBusy = true; renderPage();
-  try { await post(`/api/swaps/${c}/return`); toast("BMS đạt chuẩn, đã mở ngăn pin đầy", "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); }
+  try {
+    const r = await post(`/api/swaps/${c}/return`);
+    if (r.swap && r.swap.state === "REJECTED") { await refreshCore(); showRejectedModal(r.swap); }
+    else { toast("BMS đạt chuẩn, đã mở ngăn pin đầy", "success"); await refreshCore(); }
+  } catch (e) { toast(e.message, "error"); }
+  finally { state.swapBusy = false; renderPage(); }
+}
+async function stepReturnFault(c) {
+  if (state.swapBusy) return;
+  state.swapBusy = true; renderPage();
+  try {
+    const r = await post(`/api/swaps/${c}/return`, { measured_bms: { temp_c: 64.5, cell_delta_mv: 190, soh: 68, bms_status: "OVERTEMP" } });
+    await refreshCore();
+    if (r.swap && r.swap.state === "REJECTED") showRejectedModal(r.swap);
+  } catch (e) { toast(e.message, "error"); }
   finally { state.swapBusy = false; renderPage(); }
 }
 async function stepDispense(c) {
@@ -1146,30 +1170,69 @@ function showReceipt(s) {
     <div class="receipt-total">${fmtVnd(s.fee_vnd)}</div>
     <div style="text-align:left"><div class="receipt-row"><span>Trạm</span><b>${esc(s.station_name || s.station_code)}</b></div><div class="receipt-row"><span>Pin cũ → pin mới</span><b>${s.return_soc != null ? s.return_soc.toFixed(0) : "-"}% → ${s.dispense_soc != null ? s.dispense_soc.toFixed(0) : "-"}%</b></div>
       <div class="receipt-row"><span>Năng lượng nạp</span><b>${fmtKwh(s.energy_delta_wh)}</b></div><div class="receipt-row"><span>CO₂ giảm thải (ước tính)</span><b style="color:var(--primary)">${((s.energy_delta_wh / 1000) * 0.8).toFixed(2)} kg</b></div>
-      <div class="receipt-row"><span>Số dư ví còn lại</span><b>${fmtVnd(state.wallet.wallet_balance_vnd)}</b></div></div>
+      <div class="receipt-row"><span>Tiền ví còn lại</span><b>${fmtVnd(state.wallet.wallet_balance_vnd)}</b></div>
+      <div class="receipt-row"><span>Tiền thưởng còn lại</span><b style="color:var(--primary)">${fmtVnd(state.wallet.bonus_balance_vnd || 0)}</b></div></div>
     <button class="btn btn-primary btn-lg btn-block mt" onclick="closeModal()">Hoàn tất</button></div>`);
 }
 
 /* ---------------------------- VÍ ---------------------------- */
 const PAY = [["MOMO_QR", "Momo", "#d82d8b"], ["ZALOPAY", "ZaloPay", "#0068ff"], ["BANK_TRANSFER", "Ngân hàng", "#0f766e"], ["VISA_CARD", "Thẻ", "#1d4ed8"]];
+const BANKS = ["Vietcombank", "Techcombank", "MB Bank", "BIDV", "VietinBank", "ACB", "VPBank", "TPBank"];
+const KIND_LABEL = { WALLET: "Tiền ví", BONUS: "Tiền thưởng", MIXED: "Ví + Thưởng" };
 PAGES.wallet = () => {
   const txs = state.wallet.transactions || [], daily = (state.stats && state.stats.daily_spending) || [], max = Math.max(1, ...daily.map((d) => d.spent_vnd));
   const dow = (d) => ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(d + "T12:00:00Z").getUTCDay()];
-  return `<div class="stack"><div class="grid-2"><div class="stack">
-    <div class="wallet-card"><div><div class="w-label">Số dư khả dụng</div><div class="w-balance">${cnt("wal", state.wallet.wallet_balance_vnd || 0, { vnd: true })}</div><div class="chip-ic"></div></div><div class="w-row"><span class="small">${esc(state.user.full_name)}</span><span class="small">SmartSwap Pay</span></div></div>
-    <div class="card"><div class="card-head"><h3>Nạp tiền vào ví</h3></div>
-      <div class="pay-methods">${PAY.map(([k, l, col]) => `<div class="pay-method ${state.payMethod === k ? "active" : ""}" onclick="state.payMethod='${k}';renderPage()"><div class="pm-logo" style="background:${col}">${l[0]}</div>${l}</div>`).join("")}</div>
-      <div class="amount-grid">${[50000, 100000, 200000, 500000, 1000000].map((a) => `<button class="amount-opt" onclick="topup(${a})">+${(a / 1000).toLocaleString("vi-VN")}k</button>`).join("")}
-        <button class="amount-opt" onclick="topupCustom()">Khác…</button></div>
-      <p class="small muted" style="margin:0">Nạp mô phỏng · Không trừ tiền thật.</p></div></div>
+  const walBal = state.wallet.wallet_balance_vnd || 0, bonusBal = state.wallet.bonus_balance_vnd || 0;
+  return `<div class="stack">
+    <div class="dual-wallets">
+      <div class="wallet-card"><div><div class="w-label">Tiền ví · Rút ngân hàng được</div><div class="w-balance">${cnt("wal", walBal, { vnd: true })}</div></div>
+        <div class="w-row"><span class="small">${esc(state.user.full_name)}</span><span class="badge" style="background:rgba(255,255,255,.22);color:#fff">Nạp / Rút ngân hàng</span></div></div>
+      <div class="bonus-card"><div><div class="w-label">Tiền thưởng · Tồn tại vĩnh viễn</div><div class="w-balance">${cnt("bon", bonusBal, { vnd: true })}</div></div>
+        <div class="w-row"><span class="small">Chỉ trừ khi đổi pin</span><span class="badge" style="background:rgba(255,255,255,.22);color:#fff">Không hết hạn</span></div></div>
+    </div>
+    <div class="grid-2"><div class="stack">
+      <div class="card"><div class="card-head"><h3>Nạp Tiền ví</h3></div>
+        <div class="pay-methods">${PAY.map(([k, l, col]) => `<div class="pay-method ${state.payMethod === k ? "active" : ""}" onclick="state.payMethod='${k}';renderPage()"><div class="pm-logo" style="background:${col}">${l[0]}</div>${l}</div>`).join("")}</div>
+        <div class="amount-grid">${[50000, 100000, 200000, 500000, 1000000].map((a) => `<button class="amount-opt" onclick="topup(${a})">+${(a / 1000).toLocaleString("vi-VN")}k</button>`).join("")}
+          <button class="amount-opt" onclick="topupCustom()">Khác…</button></div>
+        <p class="small muted" style="margin:0">Nạp trực tiếp vào Tiền ví.</p></div>
+      <div class="card"><div class="card-head"><h3>Rút Tiền ví về ngân hàng</h3><span class="sub">Khả dụng: <b>${fmtVnd(walBal)}</b></span></div>
+        <form onsubmit="doWithdraw(event)">
+          <div class="grid-2" style="gap:10px">
+            <label class="field"><span>Ngân hàng</span><select class="select" id="wdBank">${BANKS.map((b) => `<option value="${b}">${b}</option>`).join("")}</select></label>
+            <label class="field"><span>Số tài khoản</span><div class="input-wrap"><input id="wdAcct" placeholder="VD: 1903686868" required></div></label>
+          </div>
+          <div class="grid-2" style="gap:10px">
+            <label class="field"><span>Chủ tài khoản</span><div class="input-wrap"><input id="wdHolder" value="${esc(state.user.full_name)}" required></div></label>
+            <label class="field"><span>Số tiền rút (≥ 10.000đ)</span><div class="input-wrap"><input id="wdAmt" type="number" min="10000" step="1000" placeholder="VD: 20000" required></div></label>
+          </div>
+          <p class="small muted" style="margin:0 0 10px">Chỉ rút từ <b>Tiền ví</b> (Tiền thưởng ${fmtVnd(bonusBal)} chỉ dùng đổi pin).</p>
+          <button class="btn btn-primary btn-block" id="wdBtn">Rút về ngân hàng</button>
+        </form></div>
+    </div>
     <div class="stack"><div class="card"><div class="card-head"><h3>Chi tiêu 7 ngày</h3><span class="sub">${fmtVnd(daily.reduce((a, d) => a + d.spent_vnd, 0))}</span></div>
       <div class="bars">${daily.map((d) => `<div class="bar ${d.spent_vnd ? "" : "zero"}"><em>${d.spent_vnd ? Math.round(d.spent_vnd / 1000) + "k" : ""}</em><i style="height:${Math.max(3, (d.spent_vnd / max) * 100)}%"></i><span>${dow(d.date)}</span></div>`).join("")}</div></div>
-      <div class="card"><h3 style="margin-bottom:10px">Biểu phí</h3>${(() => { const s = stationOf(state.selectedStation) || state.stations[0]; const r = s && s.safety_rule; return r ? `<div class="receipt-row"><span>Mở tủ</span><b>${fmtVnd(r.swap_base_fee_vnd)}</b></div><div class="receipt-row"><span>Giá điện</span><b>${fmtVnd(r.price_per_kwh_vnd)} / kWh</b></div><div class="receipt-row"><span>Pin</span><b>LFP 60V · 1,8 kWh</b></div>` : ""; })()}</div></div></div>
+      <div class="card"><h3 style="margin-bottom:10px">Biểu phí</h3>${(() => { const s = stationOf(state.selectedStation) || state.stations[0]; const r = s && s.safety_rule; return r ? `<div class="receipt-row"><span>Mở tủ</span><b>${fmtVnd(r.swap_base_fee_vnd)}</b></div><div class="receipt-row"><span>Giá điện</span><b>${fmtVnd(r.price_per_kwh_vnd)} / kWh</b></div><div class="receipt-row"><span>Pin</span><b>LFP 60V · 1,8 kWh</b></div><div class="receipt-row"><span>Ưu tiên trừ tiền</span><b>Thưởng trước, Ví sau</b></div>` : ""; })()}</div></div></div>
     <div class="card"><div class="card-head"><h3>Lịch sử giao dịch</h3><button class="btn btn-sm btn-ghost" onclick="exportCsv()">${icon("download")} Xuất CSV</button></div>
-      ${txs.length ? `<div class="list">${txs.map((t) => `<div class="list-item"><div class="li-ic ${t.amount_vnd >= 0 ? "b-green" : "b-red"}">${icon(t.amount_vnd >= 0 ? "plus" : "swap")}</div><div class="li-main"><div class="li-title">${esc(t.description)}</div><div class="li-sub">${esc(t.tx_code)} · ${esc(t.payment_method)} · ${fmtTime(t.created_at)}</div></div><div class="li-end ${t.amount_vnd >= 0 ? "amount-pos" : "amount-neg"}">${t.amount_vnd >= 0 ? "+" : ""}${fmtVnd(t.amount_vnd)}<span>Dư ${fmtVnd(t.balance_after_vnd)}</span></div></div>`).join("")}</div>` : `<div class="empty">Chưa có giao dịch</div>`}</div></div>`;
+      ${txs.length ? `<div class="list">${txs.map((t) => `<div class="list-item"><div class="li-ic ${t.amount_vnd >= 0 ? "b-green" : "b-red"}">${icon(t.amount_vnd >= 0 ? "plus" : "swap")}</div><div class="li-main"><div class="li-title">${esc(t.description)}<span class="tx-kind">${esc(KIND_LABEL[t.balance_kind] || "Tiền ví")}</span></div><div class="li-sub">${esc(t.tx_code)} · ${esc(t.payment_method)} · ${fmtTime(t.created_at)}</div></div><div class="li-end ${t.amount_vnd >= 0 ? "amount-pos" : "amount-neg"}">${t.amount_vnd >= 0 ? "+" : ""}${fmtVnd(t.amount_vnd)}<span>Tổng ${fmtVnd(t.balance_after_vnd)}</span></div></div>`).join("")}</div>` : `<div class="empty">Chưa có giao dịch</div>`}</div></div>`;
 };
 async function topup(amount) {
-  try { const r = await post("/api/wallet/topup", { amount_vnd: amount, payment_method: state.payMethod }); toast(`Nạp ${fmtVnd(amount)} thành công. Số dư: ${fmtVnd(r.wallet_balance_vnd)}`, "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); }
+  try { const r = await post("/api/wallet/topup", { amount_vnd: amount, payment_method: state.payMethod }); toast(`Nạp ${fmtVnd(amount)} vào Tiền ví. Số dư ví: ${fmtVnd(r.wallet_balance_vnd)}`, "success"); await refreshCore(); } catch (e) { toast(e.message, "error"); }
+}
+async function doWithdraw(ev) {
+  ev.preventDefault();
+  const btn = $("wdBtn"); if (btn) btn.disabled = true;
+  try {
+    const amt = parseInt($("wdAmt").value, 10) || 0;
+    const r = await post("/api/wallet/withdraw", {
+      bank_name: $("wdBank").value,
+      account_number: $("wdAcct").value.trim(),
+      account_holder: $("wdHolder").value.trim(),
+      amount_vnd: amt,
+    });
+    toast(`Đã rút ${fmtVnd(amt)} về ${$("wdBank").value}. Tiền ví còn: ${fmtVnd(r.wallet_balance_vnd)}`, "success", 4500);
+    await refreshCore();
+  } catch (e) { toast(e.message, "error"); if (btn) btn.disabled = false; }
 }
 function topupCustom() {
   openModal(`<h3>Nhập số tiền nạp</h3><label class="field" style="margin-top:14px"><span>Số tiền (VND)</span><div class="input-wrap"><input id="customAmt" type="number" min="1000" step="1000" placeholder="VD: 150000"></div></label>
@@ -1200,7 +1263,13 @@ PAGES.battery = () => {
         </div></div>
         <div class="hint-box mt">${mine.bms_status === "OK" ? "Pin ổn định. Nên đổi khi < 20%." : "BMS báo bất thường — hãy ghé trạm đổi pin mới."}</div>
         <button class="btn btn-primary btn-block mt" onclick="go('swap')">${icon("swap")} Tìm trạm &amp; Đổi pin</button>`
-        : `<div class="empty">${icon("battery", "ic")}<br>Chưa gắn pin thuê bao</div>`}
+        : !state.user.battery_registered_once
+          ? `<form onsubmit="registerMyBattery(event)" class="stack" style="gap:12px">
+              <div class="hint-box warn">Tài khoản chưa liên kết mã số pin. Bạn được nhập <b>1 lần duy nhất</b> để hệ thống quản lý lịch sử viên pin.</div>
+              <label class="field"><span>Mã số pin trên xe</span><div class="input-wrap">${icon("battery")}<input id="onceBatUid" placeholder="VD: BAT-LFP-101" minlength="4" maxlength="32" required style="text-transform:uppercase"></div></label>
+              <button class="btn btn-primary btn-block">Xác nhận mã pin (1 lần)</button>
+            </form>`
+          : `<div class="empty">${icon("battery", "ic")}<br>Chưa gắn pin thuê bao</div>`}
       </div>
       <div class="card"><div class="card-head"><h3>Nhật ký đổi pin của bạn</h3><button class="link-btn" onclick="go('swap')">Chi tiết</button></div>
         ${recentSwaps.length ? `<div class="list">${recentSwaps.map(swapRow).join("")}</div>` : `<div class="empty">Chưa có lượt đổi pin nào</div>`}</div>
@@ -1211,12 +1280,35 @@ PAGES.battery = () => {
   const avgSoh = list.length ? list.reduce((a, b) => a + b.soh, 0) / list.length : 0, charging = list.filter((b) => b.current_a > 1).length;
   return `<div class="stack"><div class="kpis"><div class="kpi"><span>Tổng số pin</span><b>${list.length}</b></div><div class="kpi"><span>Đạt chuẩn BMS</span><b style="color:var(--primary)">${ok}</b></div>
     <div class="kpi"><span>Cần sửa chữa</span><b style="color:${bad ? "var(--danger)" : "inherit"}">${bad}</b></div><div class="kpi"><span>SoH TB · đang sạc</span><b>${avgSoh.toFixed(0)}% · ${charging}</b></div></div>
-    <div class="card"><div class="card-head"><h3>Toàn bộ đội pin (CAN-Bus BMS)</h3><span class="sub">Cập nhật realtime · Admin</span></div><div class="table-wrap"><table><thead><tr><th>Mã pin</th><th>SoC</th><th>SoH</th><th>Điện áp / Dòng</th><th>Nhiệt độ</th><th>ΔV cell</th><th>Chu kỳ</th><th>Vị trí</th><th>BMS</th><th>Thao tác</th></tr></thead><tbody>
-    ${list.map((b) => `<tr><td><b>${esc(b.battery_uid)}</b></td><td><span class="mini-bar"><i style="width:${b.soc}%"></i></span>${b.soc.toFixed(0)}%</td><td>${b.soh.toFixed(0)}%</td><td>${b.voltage_v.toFixed(1)}V / ${b.current_a.toFixed(1)}A</td><td>${b.temp_c.toFixed(1)}°C</td><td>${b.cell_delta_mv.toFixed(0)} mV</td><td>${b.cycle_count}</td>
+    <div class="card"><div class="card-head"><h3>Toàn bộ đội pin &amp; Truy vết người dùng</h3><span class="sub">Admin NOC</span></div><div class="table-wrap"><table><thead><tr><th>Mã pin</th><th>SoC</th><th>SoH</th><th>Điện áp / Nhiệt</th><th>Vị trí</th><th>Người dùng gần nhất</th><th>BMS</th><th>Thao tác</th></tr></thead><tbody>
+    ${list.map((b) => `<tr><td><b>${esc(b.battery_uid)}</b></td><td><span class="mini-bar"><i style="width:${b.soc}%"></i></span>${b.soc.toFixed(0)}%</td><td>${b.soh.toFixed(0)}%</td><td>${b.voltage_v.toFixed(1)}V · ${b.temp_c.toFixed(1)}°C</td>
       <td>${b.holder_type === "SLOT" ? `${esc(b.station_code || "")} #${b.slot_number || ""}` : b.holder_type === "USER" ? "Xe: " + esc(b.holder_full_name || b.holder_username) : "Kho dự phòng"}</td>
+      <td>${b.last_user_full_name ? `<b>${esc(b.last_user_full_name)}</b><br><span class="small muted">${esc(b.last_user_phone || b.last_user_username || "")}</span>` : '<span class="muted small">—</span>'}</td>
       <td>${badge(b.bms_status)}</td>
-      <td>${b.holder_type === "SLOT" && b.bms_status !== "OK" ? `<button class="btn btn-sm btn-primary" onclick="repairSlot('${esc(b.station_code)}', ${b.slot_number})">Sửa ngăn</button>` : '<span class="muted small">—</span>'}</td></tr>`).join("")}</tbody></table></div></div></div>`;
+      <td style="white-space:nowrap"><button class="btn btn-sm btn-ghost" onclick="showBatteryHistory('${esc(b.battery_uid)}')">Lịch sử</button>${b.holder_type === "SLOT" && b.bms_status !== "OK" ? ` <button class="btn btn-sm btn-primary" onclick="repairSlot('${esc(b.station_code)}', ${b.slot_number})">Sửa</button>` : ""}</td></tr>`).join("")}</tbody></table></div></div></div>`;
 };
+async function registerMyBattery(ev) {
+  ev.preventDefault();
+  try {
+    const res = await post("/api/users/me/battery", { battery_uid: $("onceBatUid").value });
+    toast(`Đã liên kết pin ${res.battery.battery_uid} với tài khoản!`, "success");
+    await refreshCore();
+  } catch (e) { toast(e.message, "error"); }
+}
+async function showBatteryHistory(uid) {
+  try {
+    const res = await apiFetch(`/api/batteries/${encodeURIComponent(uid)}/history`);
+    const bat = res.battery || {}, hist = res.history || [];
+    openModal(`<h3>Truy vết lịch sử pin ${esc(bat.battery_uid || uid)}</h3>
+      <p class="small muted" style="margin:4px 0 14px">SoC ${Number(bat.soc || 0).toFixed(0)}% · SoH ${Number(bat.soh || 0).toFixed(0)}% · ${esc(VN[bat.bms_status] || bat.bms_status || "OK")}</p>
+      ${hist.length ? `<div class="list" style="max-height:360px;overflow:auto">${hist.map((h) => `<div class="list-item"><div class="li-ic ${h.action === "REJECTED_RETURN" ? "b-red" : h.action === "DISPENSED" ? "b-green" : "b-blue"}">${icon(h.action === "REJECTED_RETURN" ? "alert" : "swap")}</div>
+        <div class="li-main"><div class="li-title">${esc(VN[h.action] || h.action)} · ${esc(h.user_full_name || "Hệ thống")} ${h.user_phone ? `(${esc(h.user_phone)})` : ""}</div>
+        <div class="li-sub">${h.station_code ? `${esc(h.station_code)} #${h.slot_number || ""} · ` : ""}${h.session_code ? `${esc(h.session_code)} · ` : ""}${fmtTime(h.created_at)}</div>
+        ${h.note ? `<div class="small muted">${esc(h.note)}</div>` : ""}</div></div>`).join("")}</div>`
+      : `<div class="empty">Chưa có lịch sử luân chuyển.</div>`}
+      <button class="btn btn-primary btn-block mt" onclick="closeModal()">Đóng</button>`);
+  } catch (e) { toast(e.message, "error"); }
+}
 
 /* ---------------------------- GIÁM SÁT & SỬA CHỮA (ADMIN) ---------------------------- */
 PAGES.safety = () => {
@@ -1225,7 +1317,7 @@ PAGES.safety = () => {
   const open = state.alerts.filter((a) => a.status === "OPEN").length, crit = state.alerts.filter((a) => a.severity === "CRITICAL" && a.status !== "RESOLVED").length;
   const emergency = state.stations.filter((s) => s.status === "EMERGENCY").length, maint = state.stations.filter((s) => s.status === "MAINTENANCE" || s.status === "OFFLINE").length;
   const alertsHtml = alerts.length ? alerts.map((a) => `<div class="alert-item ${a.severity} ${a.status}"><div class="al-main"><div class="row-between"><div style="display:flex;gap:6px">${badge(a.severity)}${badge(a.status)}</div><span class="small muted">${fmtTime(a.created_at)}</span></div>
-    <div class="al-msg">${esc(a.message)}</div><div class="small muted">${esc(a.station_code)}${a.slot_number ? " · Ngăn #" + a.slot_number : ""} · ${esc(a.alert_type)}</div></div>
+    <div class="al-msg">${esc(a.message)}</div><div class="small muted">${esc(a.station_code)}${a.slot_number ? " · Ngăn #" + a.slot_number : ""}${a.battery_uid ? " · Pin " + esc(a.battery_uid) : ""}${a.last_user_full_name ? ` · Khách gần nhất: ${esc(a.last_user_full_name)} (${esc(a.last_user_phone || "")})` : ""} · ${esc(a.alert_type)}</div></div>
     <div class="al-actions">${a.status === "OPEN" ? `<button class="btn btn-sm btn-warn" onclick="alertAct(${a.id},'ack')">Xác nhận</button>` : ""}
     ${a.status !== "RESOLVED" && a.slot_number ? `<button class="btn btn-sm btn-soft" onclick="repairSlot('${esc(a.station_code)}', ${a.slot_number})">Sửa ngăn #${a.slot_number}</button>` : ""}
     ${a.status !== "RESOLVED" ? `<button class="btn btn-sm btn-primary" onclick="alertAct(${a.id},'resolve')">Đã xử lý</button>` : ""}</div></div>`).join("") : `<div class="empty">${icon("shield", "ic")}<br>Không có cảnh báo nào trong mục này</div>`;
@@ -1568,7 +1660,7 @@ const customersBase = () => {
       <div class="kpi"><span>Tổng khách hàng</span><b>${cnt("riders", riders.length)}</b></div>
     </div>
     <div class="card"><div class="card-head"><div><h3>Danh sách Khách hàng &amp; Hỗ trợ Ví</h3><div class="sub">${riders.length} tài khoản RIDER</div></div><button class="btn btn-sm btn-ghost" onclick="exportUsersCsv()">${icon("download")} Xuất CSV dữ liệu người dùng</button></div>
-      <div class="table-wrap"><table class="compact"><thead><tr><th>Khách hàng</th><th>SĐT / Gmail</th><th>Biển số</th><th>RFID</th><th>Pin trên xe</th><th>Lượt đổi</th><th>Tổng chi</th><th>Số dư ví</th><th>Thao tác</th></tr></thead><tbody>
+      <div class="table-wrap"><table class="compact"><thead><tr><th>Khách hàng</th><th>SĐT / Gmail</th><th>Biển số</th><th>RFID</th><th>Pin trên xe</th><th>Lượt đổi</th><th>Tổng chi</th><th>Tiền ví</th><th>Tiền thưởng</th><th>Thao tác</th></tr></thead><tbody>
       ${riders.map((r) => `<tr>
         <td><b>${esc(r.full_name)}</b><br><span class="small muted">${esc(r.username)}</span></td>
         <td>${esc(r.phone || "—")}<br><span class="small muted">${esc(r.email || "")}</span></td>
@@ -1578,7 +1670,8 @@ const customersBase = () => {
         <td>${r.completed_swaps}</td>
         <td>${fmtVnd(r.total_spent_vnd)}</td>
         <td><b style="color:var(--primary)">${fmtVnd(r.wallet_balance_vnd)}</b></td>
-        <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id})">+ Cộng tiền</button></td>
+        <td><b style="color:var(--warn)">${fmtVnd(r.bonus_balance_vnd || 0)}</b></td>
+        <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id})">+ Cộng tiền ví</button></td>
       </tr>`).join("")}
       </tbody></table></div></div>
   </div>`;
@@ -1590,8 +1683,8 @@ function downloadCsv(name, rows) {
 }
 function exportUsersCsv() {
   const riders = (state.adminOverview && state.adminOverview.riders) || [];
-  downloadCsv("smartswapev_nguoi_dung.csv", [["ID", "Họ tên", "SDT", "Gmail", "Biển số", "RFID", "Loại", "Ngày tạo", "Số lượt đổi", "Tổng chi (VND)", "Số dư ví (VND)"],
-    ...riders.map((r) => [r.id, r.full_name, r.phone, r.email, r.vehicle_plate, r.rfid_uid, /@demo\.local$/.test(r.email || "") ? "Khách dùng thử" : "Đăng ký/Demo", r.created_at, r.completed_swaps, r.total_spent_vnd, r.wallet_balance_vnd])]);
+  downloadCsv("smartswapev_nguoi_dung.csv", [["ID", "Họ tên", "SDT", "Gmail", "Biển số", "RFID", "Ngày tạo", "Số lượt đổi", "Tổng chi (VND)", "Tiền ví (VND)", "Tiền thưởng (VND)"],
+    ...riders.map((r) => [r.id, r.full_name, r.phone, r.email, r.vehicle_plate, r.rfid_uid, r.created_at, r.completed_swaps, r.total_spent_vnd, r.wallet_balance_vnd, r.bonus_balance_vnd || 0])]);
 }
 function exportFeedbackCsv() {
   downloadCsv("smartswapev_gop_y.csv", [["Thời gian", "Người dùng", "SDT", "Gmail", "Số sao", "Chủ đề", "Nội dung"],
@@ -1639,8 +1732,8 @@ PAGES.feedback = () => {
     <div class="stack">
       <div class="card"><div class="card-head"><div><h3>Phần thưởng đánh giá</h3><div class="sub">Tặng ngay khi gửi</div></div><span class="badge b-green">Tức thì</span></div>
         <div class="onboard-list">
-          <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "1"}</div><div class="is-main"><b>Chọn sao + ≥ 10 ký tự</b><span class="small muted">+20 điểm &amp; Voucher <code>GOPY15</code> (-15.000đ)</span></div></div>
-          <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "2"}</div><div class="is-main"><b>Đánh giá ≥ 4★ + ≥ 15 ký tự</b><span class="small muted">Thưởng thêm +10.000đ vào ví</span></div></div>
+          <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "1"}</div><div class="is-main"><b>Chọn sao + ≥ 10 ký tự</b><span class="small muted">+20 điểm &amp; Voucher <code>GOPY15</code> (-15.000đ, HSD 30 ngày)</span></div></div>
+          <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "2"}</div><div class="is-main"><b>Đánh giá ≥ 4★ + ≥ 15 ký tự</b><span class="small muted">Thưởng thêm +10.000đ vào Tiền thưởng (dùng đổi pin)</span></div></div>
           <div class="ob-item ${alreadySent ? "done" : ""}"><div class="ob-dot">${alreadySent ? icon("check") : "🔒"}</div><div class="is-main"><b>Giới hạn 1 lượt / tài khoản</b><span class="small muted">Mỗi tài khoản gửi 1 lần duy nhất</span></div></div>
         </div>
       </div>
@@ -1662,8 +1755,7 @@ async function submitFeedback() {
     if (!l.feedbackRewarded && comment.length >= 10) {
       l.feedbackRewarded = true;
       l.bonusPoints = (l.bonusPoints || 0) + 20;
-      if (!l.claimedVouchers.includes("GOPY15")) l.claimedVouchers.push("GOPY15");
-      else l.usedVouchers = l.usedVouchers.filter((x) => x !== "GOPY15");
+      stampVoucher(l, "GOPY15");
 
       let bonusWallet = false;
       if (rating >= 4 && comment.length >= 15) {
@@ -1679,9 +1771,9 @@ async function submitFeedback() {
       openModal(`<div class="modal-center"><div class="success-ic" style="font-size:34px">🎉</div><h3>🎉 Cảm ơn đánh giá của bạn!</h3>
         <p class="muted" style="font-size:13.5px;line-height:1.55;margin-bottom:14px">Bạn vừa mở khóa gói quà cảm ơn thành công:</p>
         <div class="onboard-list" style="text-align:left;margin-bottom:18px">
-          <div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>+20 điểm Tri ân</b><span class="small muted">Đã cộng vào thẻ thành viên của bạn</span></div></div>
-          <div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>Voucher GOPY15 — Giảm 15.000đ</b><span class="small muted">Đã lưu sẵn trong Kho ưu đãi</span></div></div>
-          ${bonusWallet ? `<div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>+10.000 đ cộng thẳng vào ví SmartSwapEV</b><span class="small muted">Thưởng thêm cho đánh giá ≥ 4★ chi tiết</span></div></div>` : ""}
+          <div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>+20 điểm Tri ân</b><span class="small muted">Đã cộng vào thẻ thành viên</span></div></div>
+          <div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>Voucher GOPY15 — Giảm 15.000đ</b><span class="small muted">HSD 30 ngày · đã lưu trong Kho ưu đãi</span></div></div>
+          ${bonusWallet ? `<div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>+10.000 đ Tiền thưởng</b><span class="small muted">Không hết hạn · dùng trực tiếp khi đổi pin</span></div></div>` : ""}
         </div>
         <div class="stack"><button class="btn btn-primary btn-block btn-lg" onclick="closeModal();useVoucherNow('GOPY15')">Dùng mã GOPY15 đổi pin ngay</button>
           <button class="btn btn-soft btn-block" onclick="closeModal();go('rewards')">Xem kho ưu đãi</button></div></div>`);
@@ -1720,15 +1812,15 @@ async function doAdminCredit(userId) {
 
 /* ---------------------------- HƯỚNG DẪN SỬ DỤNG ---------------------------- */
 function openQuickGuide() {
-  openModal(`<h3>Hướng dẫn dùng thử SmartSwapEV</h3>
-    <p class="muted small" style="margin:4px 0 14px;line-height:1.5">Chọn nhanh vai trò phù hợp để trải nghiệm đầy đủ hệ thống tủ đổi pin thông minh:</p>
+  openModal(`<h3>Hướng dẫn sử dụng SmartSwapEV</h3>
+    <p class="muted small" style="margin:4px 0 14px;line-height:1.5">Quy trình sử dụng dành cho Khách hàng &amp; Quản trị viên:</p>
     <div class="onboard-list">
-      <div class="ob-item"><div class="ob-dot">1</div><div class="is-main"><b>Vào nhanh cho Khách hàng</b><span class="small muted">Bấm nút <b>🚀 Dùng thử ngay</b> (tự tạo tài khoản + 50.000đ + 1 pin), hoặc chạm chip mẫu <i>Khoa · 0912345678</i>.</span></div></div>
-      <div class="ob-item"><div class="ob-dot">2</div><div class="is-main"><b>Tìm trạm &amp; Đổi pin 60 giây</b><span class="small muted">Vào <b>Trạm đổi pin</b> xem sơ đồ 6 ngăn → qua <b>Đổi pin</b> → tạo mã QR → bấm mô phỏng trả pin cũ &amp; lấy pin đầy.</span></div></div>
-      <div class="ob-item"><div class="ob-dot">3</div><div class="is-main"><b>Săn Ưu đãi &amp; Tri ân</b><span class="small muted">Vào <b>Ưu đãi &amp; Tri ân</b> để điểm danh hàng ngày, mở hộp quà, nhận mã giảm giá trừ thẳng khi đổi pin.</span></div></div>
-      <div class="ob-item"><div class="ob-dot">4</div><div class="is-main"><b>Trải nghiệm Admin NOC</b><span class="small muted">Chạm chip <b>Admin (quản trị)</b> (<code>admin@gmail.com</code> / <code>admin</code>) để xem giám sát an toàn, kịch bản sự cố &amp; phát thông báo.</span></div></div>
+      <div class="ob-item"><div class="ob-dot">1</div><div class="is-main"><b>Đăng ký hoặc Đăng nhập</b><span class="small muted">Chọn tab <b>Đăng ký</b>, nhập thông tin &amp; mã số pin xe (1 lần duy nhất), hoặc đăng nhập tài khoản có sẵn.</span></div></div>
+      <div class="ob-item"><div class="ob-dot">2</div><div class="is-main"><b>Nạp Tiền ví &amp; Rút ngân hàng</b><span class="small muted"><b>Tiền ví</b> có thể nạp và rút về ngân hàng; <b>Tiền thưởng</b> tồn tại vĩnh viễn và dùng để đổi pin.</span></div></div>
+      <div class="ob-item"><div class="ob-dot">3</div><div class="is-main"><b>Đổi pin &amp; Kiểm tra BMS</b><span class="small muted">Đút pin cũ vào tủ: nếu đạt BMS sẽ lấy pin đầy; nếu pin lỗi sẽ tự động trả lại pin và hoàn tiền.</span></div></div>
+      <div class="ob-item"><div class="ob-dot">4</div><div class="is-main"><b>Admin NOC</b><span class="small muted">Đăng nhập <code>admin@gmail.com</code> / <code>admin</code> để xem đội pin, truy vết người dùng gần nhất &amp; xử lý sự cố.</span></div></div>
     </div>
-    <button class="btn btn-primary btn-block mt" onclick="closeModal()">Đã hiểu, bắt đầu ngay</button>`);
+    <button class="btn btn-primary btn-block mt" onclick="closeModal()">Đã hiểu</button>`);
 }
 
 PAGES.guide = () => {
@@ -1736,10 +1828,10 @@ PAGES.guide = () => {
   const l = getLoyalty();
   const st = state.stats || {};
   const riderTasks = [
-    ["Đăng nhập hoặc Dùng thử", true, "home", "Đã vào"],
-    ["Điểm danh / lưu 1 mã ưu đãi", l.checkinDates.length > 0 || l.claimedVouchers.length > 0, "rewards", "Ưu đãi"],
+    ["Đăng ký &amp; liên kết mã pin xe", !!(state.user && state.user.battery_registered_once), "battery", "Xem pin"],
+    ["Điểm danh / lưu voucher (HSD 30 ngày)", l.checkinDates.length > 0 || l.claimedVouchers.length > 0, "rewards", "Ưu đãi"],
     ["Hoàn tất 1 phiên đổi pin QR", (st.total_swaps || 0) > 0, "swap", "Đổi pin"],
-    ["Xem sức khỏe pin trên xe", (state.visitedPages && state.visitedPages.has("battery")) || (st.total_swaps || 0) > 0, "battery", "Xem pin"],
+    ["Kiểm tra Tiền ví &amp; Tiền thưởng", (state.visitedPages && state.visitedPages.has("wallet")) || false, "wallet", "Xem ví"],
     ["Gửi đánh giá (1 lần)", l.feedbackSent || false, "feedback", "Đánh giá"],
   ];
   const adminTasks = [
@@ -1841,22 +1933,43 @@ function savePromos(list) {
 }
 function loyaltyKey() { return "ssev_loyalty_" + (state.user ? state.user.id : "guest"); }
 function getLoyalty() {
-  const def = { bonusPoints: 0, spentPoints: 0, checkinDates: [], claimedVouchers: ["CHAOBAN"], usedVouchers: [], giftDate: "", refUsed: false, feedbackSent: false, feedbackRewarded: false, selectedVoucher: "" };
-  if (state.loyalty && typeof state.loyalty === "object") {
-    const merged = { ...def, ...state.loyalty };
-    if (merged.selectedVoucher && !state.selectedVoucher) state.selectedVoucher = merged.selectedVoucher;
-    return merged;
+  const def = { bonusPoints: 0, spentPoints: 0, checkinDates: [], claimedVouchers: ["CHAOBAN"], usedVouchers: [], voucherClaims: {}, giftDate: "", refUsed: false, feedbackSent: false, feedbackRewarded: false, selectedVoucher: "" };
+  let merged = { ...def };
+  if (state.loyalty && typeof state.loyalty === "object") merged = { ...def, ...state.loyalty };
+  else {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(loyaltyKey()) || "null");
+      if (parsed && typeof parsed === "object") merged = { ...def, ...parsed };
+    } catch (_) {}
   }
-  try {
-    const parsed = JSON.parse(localStorage.getItem(loyaltyKey()) || "null");
-    if (parsed && typeof parsed === "object") {
-      const merged = { ...def, ...parsed };
-      if (merged.selectedVoucher && !state.selectedVoucher) state.selectedVoucher = merged.selectedVoucher;
-      return merged;
+  merged.voucherClaims = (merged.voucherClaims && typeof merged.voucherClaims === "object") ? { ...merged.voucherClaims } : {};
+  for (const c of merged.claimedVouchers || []) {
+    if (!merged.voucherClaims[c]) {
+      const now = new Date();
+      merged.voucherClaims[c] = { claimedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 30 * 86400000).toISOString() };
     }
-  } catch (_) {}
-  return def;
+  }
+  if (merged.selectedVoucher && !state.selectedVoucher) state.selectedVoucher = merged.selectedVoucher;
+  return merged;
 }
+function stampVoucher(l, code) {
+  const c = String(code || "").trim().toUpperCase();
+  if (!c) return;
+  if (!l.claimedVouchers.includes(c)) l.claimedVouchers.push(c);
+  else l.usedVouchers = (l.usedVouchers || []).filter((x) => x !== c);
+  const now = new Date();
+  l.voucherClaims = l.voucherClaims || {};
+  l.voucherClaims[c] = { claimedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 30 * 86400000).toISOString() };
+}
+function voucherClaimInfo(l, code) {
+  const rec = l && l.voucherClaims && l.voucherClaims[String(code || "").trim().toUpperCase()];
+  if (!rec || !rec.expiresAt) return null;
+  const expMs = new Date(rec.expiresAt).getTime();
+  if (isNaN(expMs)) return null;
+  const leftMs = expMs - Date.now();
+  return { expired: leftMs <= 0, daysLeft: Math.max(0, Math.ceil(leftMs / 86400000)), expiresAt: rec.expiresAt };
+}
+const isVoucherExpired = (l, code) => { const i = voucherClaimInfo(l, code); return !!(i && i.expired); };
 async function saveLoyalty(obj) {
   state.loyalty = { ...obj };
   try { localStorage.setItem(loyaltyKey(), JSON.stringify(obj)); } catch (_) {}
@@ -1891,7 +2004,7 @@ function findPromoByCode(code) {
 }
 function availableUserVouchers() {
   const l = getLoyalty(), used = new Set(l.usedVouchers || []);
-  return (l.claimedVouchers || []).filter((c) => !used.has(c)).map(findPromoByCode).filter(Boolean);
+  return (l.claimedVouchers || []).filter((c) => !used.has(c) && !isVoucherExpired(l, c)).map(findPromoByCode).filter(Boolean);
 }
 function calcSwapDiscount(baseFee, code) {
   const info = memberTierInfo();
@@ -1960,13 +2073,12 @@ async function openDailyGift() {
     l.bonusPoints = (l.bonusPoints || 0) + 12;
     title = "Khá may mắn! +12 điểm Tri ân!"; desc = "Nhận thưởng điểm cao hôm nay — tiến gần hơn tới Voucher giảm giá.";
   } else if (r < 0.95) {
-    if (!l.claimedVouchers.includes("QUABIMAT")) l.claimedVouchers.push("QUABIMAT");
-    else l.usedVouchers = l.usedVouchers.filter((x) => x !== "QUABIMAT");
-    title = "🍀 May mắn! Voucher giảm 10.000 đ (QUABIMAT)"; desc = "Tỷ lệ hiếm! Mã đã lưu vào Kho Voucher — áp dụng ngay khi đổi pin.";
+    stampVoucher(l, "QUABIMAT");
+    title = "🍀 May mắn! Voucher giảm 10.000 đ (QUABIMAT)"; desc = "HSD 30 ngày · Đã lưu vào Kho Voucher — áp dụng ngay khi đổi pin.";
   } else {
     try {
       await post("/api/wallet/topup", { amount_vnd: 10000, payment_method: "DAILY_GIFT" });
-      title = "🎊 Trúng lớn! Lì xì +10.000 đ vào ví!"; desc = "Cực kỳ may mắn! Số tiền đã được cộng trực tiếp vào ví SmartSwapEV của bạn.";
+      title = "🎊 Trúng lớn! +10.000đ Tiền thưởng!"; desc = "Đã cộng vào Tiền thưởng (không hết hạn, dùng để đổi pin).";
     } catch (_) {
       l.bonusPoints = (l.bonusPoints || 0) + 15;
       title = "Tặng +15 điểm Tri ân!"; desc = "Điểm thưởng đã được cộng vào thẻ thành viên.";
@@ -1985,10 +2097,11 @@ function claimVoucher(code, silent = false) {
   if (!p) { toast(`Không tìm thấy mã ưu đãi "${c}"`, "error"); return false; }
   const l = getLoyalty();
   if (l.usedVouchers.includes(c)) { toast(`Bạn đã sử dụng mã ${c} rồi`, "warn"); return false; }
+  if (isVoucherExpired(l, c)) { toast(`Mã ${c} đã hết hạn (30 ngày)`, "warn"); return false; }
   if (!l.claimedVouchers.includes(c)) {
-    l.claimedVouchers.push(c);
+    stampVoucher(l, c);
     saveLoyalty(l);
-    if (!silent) toast(`Đã lưu mã ${c} vào ví ưu đãi!`, "success");
+    if (!silent) toast(`Đã lưu mã ${c} (HSD 30 ngày)!`, "success");
   } else if (!silent) {
     toast(`Mã ${c} đã có sẵn trong kho của bạn`, "info");
   }
@@ -2006,7 +2119,8 @@ function applyPromoCode() {
 function useVoucherNow(code) {
   const c = String(code || "").trim().toUpperCase();
   const l = getLoyalty();
-  if (!l.claimedVouchers.includes(c)) l.claimedVouchers.push(c);
+  if (isVoucherExpired(l, c)) return toast(`Mã ${c} đã hết hạn (30 ngày)`, "warn");
+  if (!l.claimedVouchers.includes(c)) stampVoucher(l, c);
   l.selectedVoucher = c;
   saveLoyalty(l);
   state.selectedVoucher = c;
@@ -2022,16 +2136,15 @@ async function redeemReward(kind) {
     try {
       await post("/api/wallet/topup", { amount_vnd: 15000, payment_method: "LOYALTY_REWARD" });
       await saveLoyalty(l);
-      toast("Đổi 220 điểm thành công! Đã cộng +15.000đ vào ví", "success", 4500);
+      toast("Đổi 220 điểm thành công! Đã cộng +15.000đ vào Tiền thưởng", "success", 4500);
       await refreshCore();
     } catch (e) { toast(e.message, "error"); }
     return;
   }
   const code = kind === "v10" ? "QUADIEM10" : kind === "v15" ? "QUADIEM15" : "QUADIEM25";
-  if (!l.claimedVouchers.includes(code)) l.claimedVouchers.push(code);
-  else l.usedVouchers = l.usedVouchers.filter((x) => x !== code);
+  stampVoucher(l, code);
   await saveLoyalty(l);
-  toast(`Đã đổi ${cost} điểm lấy Voucher ${code}!`, "success", 4500);
+  toast(`Đã đổi ${cost} điểm lấy Voucher ${code} (HSD 30 ngày)!`, "success", 4500);
   renderPage();
 }
 function myRefCode() { return "SSEV-" + String(state.user ? state.user.username : "DEMO").toUpperCase(); }
@@ -2221,18 +2334,24 @@ PAGES.rewards = () => {
     </div>
 
     <div class="card">
-      <div class="card-head"><div><h3>Kho Voucher</h3><div class="sub">Áp dụng trực tiếp khi đổi pin</div></div>
+      <div class="card-head"><div><h3>Kho Voucher</h3><div class="sub">HSD 30 ngày kể từ ngày nhận / đổi</div></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="promoInput" style="width:155px" placeholder="Nhập mã…">
           <button class="btn btn-sm btn-primary" onclick="applyPromoCode()">Nhận</button></div>
       </div>
       <div class="voucher-grid">
         ${allDisplayPromos.map((p) => {
           const isClaimed = claimedSet.has(p.code), isUsed = usedSet.has(p.code), isPicked = state.selectedVoucher === p.code;
-          return `<div class="voucher ${isUsed ? "used" : ""}">
+          const expInfo = isClaimed ? voucherClaimInfo(l, p.code) : null;
+          const isExp = !!(expInfo && expInfo.expired);
+          const hsdLine = isClaimed && expInfo
+            ? `<div class="small muted" style="margin-bottom:6px">${isExp ? "Đã hết hạn (30 ngày)" : `HSD: ${new Date(expInfo.expiresAt).toLocaleDateString("vi-VN")} (còn ${expInfo.daysLeft} ngày)`}</div>`
+            : `<div class="small muted" style="margin-bottom:6px">HSD: 30 ngày sau khi lưu</div>`;
+          return `<div class="voucher ${isUsed || isExp ? "used" : ""}">
             <div class="v-badge">${p.type === "pct" ? `-${p.value}%` : `-${Math.round(p.value / 1000)}k`}<small>${esc(p.tag || "Ưu đãi")}</small></div>
-            <div class="v-main"><b>${esc(p.title)}</b><p>${esc(p.desc)}</p>
+            <div class="v-main"><b>${esc(p.title)}</b><p>${esc(p.desc)}</p>${hsdLine}
               <div class="row-between" style="flex-wrap:wrap;gap:6px"><span class="v-code">${esc(p.code)}</span>
                 ${isUsed ? `<span class="badge b-gray">Đã dùng</span>`
+                  : isExp ? `<span class="badge b-red">Hết hạn</span>`
                   : isClaimed ? `<button class="btn btn-sm ${isPicked ? "btn-soft" : "btn-primary"}" onclick="useVoucherNow('${esc(p.code)}')">${isPicked ? "Đang chọn ✓" : "Dùng ngay"}</button>`
                   : `<button class="btn btn-sm btn-soft" onclick="claimVoucher('${esc(p.code)}')">Lưu mã</button>`}
               </div>
@@ -2244,10 +2363,10 @@ PAGES.rewards = () => {
 
     <div class="card"><div class="card-head"><div><h3>Đổi điểm lấy quà</h3><div class="sub">Điểm khả dụng: <b>${info.points} điểm</b></div></div></div>
       <div class="grid-2" style="gap:10px">
-        <div class="ob-item"><div class="ob-dot">🎫</div><div class="is-main"><b>Voucher -10.000đ (QUADIEM10)</b><span class="small muted">120 điểm</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v10')">Đổi 120đ</button></div>
-        <div class="ob-item"><div class="ob-dot">🎟️</div><div class="is-main"><b>Voucher -15.000đ (QUADIEM15)</b><span class="small muted">180 điểm (~15 ngày)</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v15')">Đổi 180đ</button></div>
-        <div class="ob-item"><div class="ob-dot">💸</div><div class="is-main"><b>Cộng +15.000đ vào Ví</b><span class="small muted">220 điểm</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('topup15')">Đổi 220đ</button></div>
-        <div class="ob-item"><div class="ob-dot">🏆</div><div class="is-main"><b>Voucher VIP -25.000đ (QUADIEM25)</b><span class="small muted">300 điểm</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v25')">Đổi 300đ</button></div>
+        <div class="ob-item"><div class="ob-dot">🎫</div><div class="is-main"><b>Voucher -10.000đ (QUADIEM10)</b><span class="small muted">120 điểm · HSD 30 ngày</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v10')">Đổi 120đ</button></div>
+        <div class="ob-item"><div class="ob-dot">🎟️</div><div class="is-main"><b>Voucher -15.000đ (QUADIEM15)</b><span class="small muted">180 điểm (~15 ngày) · HSD 30 ngày</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v15')">Đổi 180đ</button></div>
+        <div class="ob-item"><div class="ob-dot">💸</div><div class="is-main"><b>Cộng +15.000đ Tiền thưởng</b><span class="small muted">220 điểm · Không hết hạn</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('topup15')">Đổi 220đ</button></div>
+        <div class="ob-item"><div class="ob-dot">🏆</div><div class="is-main"><b>Voucher VIP -25.000đ (QUADIEM25)</b><span class="small muted">300 điểm · HSD 30 ngày</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v25')">Đổi 300đ</button></div>
       </div>
     </div>
 

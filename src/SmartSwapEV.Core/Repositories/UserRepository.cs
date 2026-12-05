@@ -51,6 +51,11 @@ public sealed class UserRepository
     public void UpdateWalletBalance(long userId, long newBalanceVnd) =>
         _db.Execute("UPDATE users SET wallet_balance_vnd = @p0 WHERE id = @p1", newBalanceVnd, userId);
 
+    public void UpdateBalances(long userId, long walletBalanceVnd, long bonusBalanceVnd) =>
+        _db.Execute(
+            "UPDATE users SET wallet_balance_vnd = @p0, bonus_balance_vnd = @p1 WHERE id = @p2",
+            walletBalanceVnd, bonusBalanceVnd, userId);
+
     public void UpdatePasswordHash(long userId, string passwordHash) =>
         _db.Execute("UPDATE users SET password_hash = @p0 WHERE id = @p1", passwordHash, userId);
 
@@ -66,7 +71,7 @@ public sealed class UserRepository
     }
 
     public Dictionary<string, object?> CreateRider(
-        string fullName, string phone, string email, string passwordHash, string vehiclePlate, long welcomeBonusVnd)
+        string fullName, string phone, string email, string passwordHash, string vehiclePlate, string batteryUid)
     {
         var now = CryptoHelper.UtcNowIso();
         long userId = 0;
@@ -75,43 +80,83 @@ public sealed class UserRepository
             var rfidUid = CryptoHelper.RandomHex(4).ToUpperInvariant();
             userId = _db.ExecuteInsert(
                 """
-                INSERT INTO users (username, password_hash, full_name, role, rfid_uid, email, phone, vehicle_plate, wallet_balance_vnd, created_at)
-                VALUES (@p0, @p1, @p2, 'RIDER', @p3, @p4, @p0, @p5, @p6, @p7)
+                INSERT INTO users (username, password_hash, full_name, role, rfid_uid, email, phone, vehicle_plate, wallet_balance_vnd, bonus_balance_vnd, battery_registered_once, created_at)
+                VALUES (@p0, @p1, @p2, 'RIDER', @p3, @p4, @p0, @p5, 0, 0, 1, @p6)
                 """,
-                phone, passwordHash, fullName, rfidUid, email, vehiclePlate, welcomeBonusVnd, now);
+                phone, passwordHash, fullName, rfidUid, email, vehiclePlate, now);
 
-            var seq = _db.QueryScalar<long>("SELECT COUNT(*) FROM batteries") + 1;
-            while (_db.QueryOne("SELECT 1 AS x FROM batteries WHERE battery_uid = @p0", $"BAT-LFP-{seq:000}") is not null)
-                seq++;
-
-            _db.Execute(
+            var batId = _db.ExecuteInsert(
                 """
                 INSERT INTO batteries (
                     battery_uid, model_code, capacity_wh, nominal_voltage_v, soc, soh,
                     voltage_v, current_a, temp_c, cell_delta_mv, cycle_count, bms_status,
-                    holder_type, holder_user_id, updated_at
-                ) VALUES (@p0, 'LFP-60V30Ah', @p1, 60.0, 35.0, 97.0, 61.5, 0.0, 30.0, 15.0, 12, 'OK', 'USER', @p2, @p3)
+                    holder_type, holder_user_id, last_user_id, updated_at
+                ) VALUES (@p0, 'LFP-60V30Ah', @p1, 60.0, 35.0, 97.0, 61.5, 0.0, 30.0, 15.0, 12, 'OK', 'USER', @p2, @p2, @p3)
                 """,
-                $"BAT-LFP-{seq:000}", AppSettings.DefaultBatteryCapacityWh, userId, now);
+                batteryUid, AppSettings.DefaultBatteryCapacityWh, userId, now);
 
-            if (welcomeBonusVnd > 0)
-            {
-                _db.Execute(
-                    """
-                    INSERT INTO transactions (tx_code, user_id, swap_session_id, tx_type, amount_vnd, balance_after_vnd, payment_method, description, created_at)
-                    VALUES (@p0, @p1, NULL, 'TOPUP', @p2, @p2, 'WELCOME_BONUS', 'Quà tặng chào mừng thành viên mới SmartSwapEV', @p3)
-                    """,
-                    $"TX-{CryptoHelper.RandomHex(4).ToUpperInvariant()}", userId, welcomeBonusVnd, now);
-            }
+            _db.Execute(
+                """
+                INSERT INTO battery_history (
+                    battery_id, battery_uid, user_id, action, soc, soh, temp_c, cell_delta_mv, bms_status, note, created_at
+                ) VALUES (@p0, @p1, @p2, 'REGISTERED', 35.0, 97.0, 30.0, 15.0, 'OK', 'Đăng ký mã pin lần đầu khi tạo tài khoản', @p3)
+                """,
+                batId, batteryUid, userId, now);
 
             _db.Execute(
                 """
                 INSERT INTO audit_logs (actor_user_id, actor_username, action, target_type, target_id, detail_json, created_at)
                 VALUES (@p0, @p1, 'USER_REGISTERED', 'USER', @p1, @p2, @p3)
                 """,
-                userId, phone, CryptoHelper.JsonSerialize(new Dictionary<string, object?> { ["email"] = email, ["plate"] = vehiclePlate }), now);
+                userId, phone, CryptoHelper.JsonSerialize(new Dictionary<string, object?> { ["email"] = email, ["plate"] = vehiclePlate, ["battery_uid"] = batteryUid }), now);
         });
         return GetById(userId)!;
+    }
+
+    public Dictionary<string, object?> RegisterBatteryOnce(long userId, string batteryUid)
+    {
+        var now = CryptoHelper.UtcNowIso();
+        lock (_db.SyncRoot)
+        {
+            var user = GetById(userId)
+                ?? throw new AppException("Không tìm thấy tài khoản", 404, "USER_NOT_FOUND");
+            if (user.AsBool("battery_registered_once"))
+                throw new AppException("Tài khoản đã thực hiện đăng ký mã pin ban đầu (chỉ được nhập 1 lần)", 409, "BATTERY_ALREADY_REGISTERED");
+            if (_db.QueryOne("SELECT 1 AS x FROM batteries WHERE UPPER(battery_uid) = UPPER(@p0)", batteryUid) is not null)
+                throw new AppException("Mã số pin này đã tồn tại trong hệ thống", 409, "BATTERY_UID_EXISTS");
+
+            long batId = 0;
+            _db.RunInTransaction(() =>
+            {
+                batId = _db.ExecuteInsert(
+                    """
+                    INSERT INTO batteries (
+                        battery_uid, model_code, capacity_wh, nominal_voltage_v, soc, soh,
+                        voltage_v, current_a, temp_c, cell_delta_mv, cycle_count, bms_status,
+                        holder_type, holder_user_id, last_user_id, updated_at
+                    ) VALUES (@p0, 'LFP-60V30Ah', @p1, 60.0, 35.0, 97.0, 61.5, 0.0, 30.0, 15.0, 12, 'OK', 'USER', @p2, @p2, @p3)
+                    """,
+                    batteryUid, AppSettings.DefaultBatteryCapacityWh, userId, now);
+
+                _db.Execute("UPDATE users SET battery_registered_once = 1 WHERE id = @p0", userId);
+
+                _db.Execute(
+                    """
+                    INSERT INTO battery_history (
+                        battery_id, battery_uid, user_id, action, soc, soh, temp_c, cell_delta_mv, bms_status, note, created_at
+                    ) VALUES (@p0, @p1, @p2, 'REGISTERED', 35.0, 97.0, 30.0, 15.0, 'OK', 'Đăng ký mã pin lần đầu', @p3)
+                    """,
+                    batId, batteryUid, userId, now);
+
+                _db.Execute(
+                    """
+                    INSERT INTO audit_logs (actor_user_id, actor_username, action, target_type, target_id, detail_json, created_at)
+                    VALUES (@p0, @p1, 'REGISTER_BATTERY_ONCE', 'BATTERY', @p2, @p3, @p4)
+                    """,
+                    userId, user.AsString("username"), batteryUid, CryptoHelper.JsonSerialize(new Dictionary<string, object?> { ["battery_uid"] = batteryUid }), now);
+            });
+            return _db.QueryOne("SELECT * FROM batteries WHERE id = @p0", batId)!;
+        }
     }
 
     public Dictionary<string, object?> AddBiometric(long userId, string credentialId, string deviceName, string method, string secretHash)
@@ -149,7 +194,7 @@ public sealed class UserRepository
         _db.QueryList(
             """
             SELECT u.id, u.username, u.full_name, u.phone, u.email, u.vehicle_plate,
-                   u.rfid_uid, u.wallet_balance_vnd, u.created_at,
+                   u.rfid_uid, u.wallet_balance_vnd, u.bonus_balance_vnd, u.battery_registered_once, u.created_at,
                    b.battery_uid AS active_battery_uid,
                    b.soc AS active_battery_soc,
                    b.bms_status AS active_battery_bms,

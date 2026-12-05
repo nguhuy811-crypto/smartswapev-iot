@@ -19,7 +19,8 @@ public sealed class AppSettings
     public const int OtpTtlSeconds = 300;
     public const int OtpResendCooldownSeconds = 30;
     public const int OtpMaxAttempts = 5;
-    public const int WelcomeBonusVnd = 50000;
+    public const int WelcomeBonusVnd = 0;
+    public const int VoucherExpiryDays = 30;
 
     public const int HeartbeatTimeoutSeconds = 18;
     public const int WatchdogIntervalSeconds = 4;

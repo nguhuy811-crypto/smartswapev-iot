@@ -28,7 +28,8 @@ public sealed class SwapPaymentRepository
 
     private static readonly HashSet<string> AllowedSwapKeys = new(StringComparer.Ordinal)
     {
-        "state", "return_soc", "dispense_soc", "energy_delta_wh", "fee_vnd", "completed_at",
+        "state", "return_soc", "dispense_soc", "energy_delta_wh", "fee_vnd",
+        "deposit_vnd", "deposit_bonus_vnd", "deposit_wallet_vnd", "rejection_reason", "completed_at",
     };
 
     private readonly SqliteDatabase _db;
@@ -38,7 +39,8 @@ public sealed class SwapPaymentRepository
     public Dictionary<string, object?> CreateSwapSession(
         string sessionCode, long userId, long stationId, string authMethod, string? qrToken,
         string state, long returnSlotId, long dispenseSlotId, long returnedBatteryId,
-        long dispensedBatteryId, double returnSoc, double dispenseSoc)
+        long dispensedBatteryId, double returnSoc, double dispenseSoc,
+        long depositVnd = 0, long depositBonusVnd = 0, long depositWalletVnd = 0)
     {
         var now = CryptoHelper.UtcNowIso();
         lock (_db.SyncRoot)
@@ -48,12 +50,14 @@ public sealed class SwapPaymentRepository
                 INSERT INTO swap_sessions (
                     session_code, user_id, station_id, auth_method, qr_token, state,
                     return_slot_id, dispense_slot_id, returned_battery_id, dispensed_battery_id,
-                    return_soc, dispense_soc, energy_delta_wh, fee_vnd, created_at, updated_at
-                ) VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, 0.0, 0, @p12, @p12)
+                    return_soc, dispense_soc, energy_delta_wh, fee_vnd,
+                    deposit_vnd, deposit_bonus_vnd, deposit_wallet_vnd, rejection_reason,
+                    created_at, updated_at
+                ) VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, 0.0, 0, @p12, @p13, @p14, '', @p15, @p15)
                 """,
                 sessionCode, userId, stationId, authMethod, qrToken, state,
                 returnSlotId, dispenseSlotId, returnedBatteryId, dispensedBatteryId,
-                returnSoc, dispenseSoc, now);
+                returnSoc, dispenseSoc, depositVnd, depositBonusVnd, depositWalletVnd, now);
             return GetSwapById(id)!;
         }
     }
@@ -108,16 +112,16 @@ public sealed class SwapPaymentRepository
 
     public Dictionary<string, object?> CreateTransaction(
         string txCode, long userId, long? swapSessionId, string txType,
-        long amountVnd, long balanceAfterVnd, string paymentMethod, string description)
+        long amountVnd, long balanceAfterVnd, string paymentMethod, string description, string balanceKind = "WALLET")
     {
         lock (_db.SyncRoot)
         {
             var id = _db.ExecuteInsert(
                 """
-                INSERT INTO transactions (tx_code, user_id, swap_session_id, tx_type, amount_vnd, balance_after_vnd, payment_method, description, created_at)
-                VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8)
+                INSERT INTO transactions (tx_code, user_id, swap_session_id, tx_type, balance_kind, amount_vnd, balance_after_vnd, payment_method, description, created_at)
+                VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9)
                 """,
-                txCode, userId, swapSessionId, txType, amountVnd, balanceAfterVnd, paymentMethod, description, CryptoHelper.UtcNowIso());
+                txCode, userId, swapSessionId, txType, balanceKind, amountVnd, balanceAfterVnd, paymentMethod, description, CryptoHelper.UtcNowIso());
             return _db.QueryOne("SELECT * FROM transactions WHERE id = @p0", id)!;
         }
     }
@@ -154,9 +158,9 @@ public sealed class SwapPaymentRepository
 
             var dailyRows = _db.QueryList(
                 """
-                SELECT substr(created_at, 1, 10) AS day, SUM(-amount_vnd) AS spent
-                FROM transactions
-                WHERE user_id = @p0 AND tx_type = 'SWAP_PAYMENT' AND substr(created_at, 1, 10) >= @p1
+                SELECT substr(COALESCE(completed_at, updated_at), 1, 10) AS day, COALESCE(SUM(fee_vnd), 0) AS spent
+                FROM swap_sessions
+                WHERE user_id = @p0 AND state = 'COMPLETED' AND substr(COALESCE(completed_at, updated_at), 1, 10) >= @p1
                 GROUP BY day
                 """,
                 userId, sinceDate);

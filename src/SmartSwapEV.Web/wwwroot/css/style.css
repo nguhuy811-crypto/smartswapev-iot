@@ -1063,3 +1063,18 @@ textarea.input { resize: vertical; font-family: inherit; }
 .card-collapse summary::after { content: "＋"; font-size: 18px; font-weight: 800; color: var(--primary); }
 .card-collapse[open] summary::after { content: "－"; }
 .card-collapse[open] .calc-box { margin-top: 14px; }
+.dual-wallets { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.app.is-mobile .dual-wallets { grid-template-columns: 1fr; }
+.bonus-card {
+  position: relative; overflow: hidden; border-radius: 26px; padding: 24px; color: #fff; min-height: 200px;
+  background:
+    radial-gradient(360px 200px at 110% -10%, rgba(255,255,255,.28), transparent 60%),
+    radial-gradient(260px 180px at -10% 110%, rgba(251,191,36,.35), transparent 60%),
+    linear-gradient(135deg, #059669 0%, #0d9488 55%, #0284c7 100%);
+  box-shadow: 0 28px 50px -24px rgba(16,185,129,.7), inset 0 1px 0 rgba(255,255,255,.28);
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+.bonus-card .w-label { font-size: 12px; opacity: .9; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
+.bonus-card .w-balance { font-size: 34px; font-weight: 800; letter-spacing: -1.5px; margin: 6px 0; }
+.tx-kind { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: var(--surface-3); color: var(--muted); font-weight: 700; margin-left: 6px; }
+@media (max-width: 720px) { .dual-wallets { grid-template-columns: 1fr; } }

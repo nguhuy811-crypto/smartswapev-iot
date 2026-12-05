@@ -39,9 +39,9 @@ public sealed class SmartSwapContainer : IDisposable
         IncidentRepo = new IncidentRepository(Db);
 
         SseBroker = new SseBroker();
-        AuthService = new AuthService(UserRepo, Settings);
+        AuthService = new AuthService(UserRepo, BatteryRepo, Settings);
         BmsEngine = new BmsSafetyEngine(StationRepo, BatteryRepo, AlertCmdRepo, SseBroker);
-        SwapService = new SwapPaymentService(Db, UserRepo, StationRepo, BatteryRepo, SwapRepo, AlertCmdRepo, AuthService, SseBroker);
+        SwapService = new SwapPaymentService(Db, UserRepo, StationRepo, BatteryRepo, SwapRepo, AlertCmdRepo, IncidentRepo, AuthService, SseBroker);
         IoTService = new IoTService(Db, StationRepo, BatteryRepo, SwapRepo, AlertCmdRepo, AuthService, BmsEngine, SwapService, SseBroker);
         IncidentService = new IncidentService(Db, IncidentRepo, IoTService, StationRepo, AlertCmdRepo, SseBroker);
     }

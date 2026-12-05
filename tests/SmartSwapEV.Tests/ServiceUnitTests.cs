@@ -57,10 +57,19 @@ public sealed class ServiceUnitTests : IDisposable
         var riderByPhone = _app.AuthService.Login("+84 912 345 678", "rider123");
         Assert.Equal("rider01", ((IDictionary<string, object?>)riderByPhone["user"]!).AsString("username"));
 
-        var reg = _app.AuthService.Register("Lê Hoàng Nam", "0933445566", "nam.le@gmail.com", "secret6", "29E1-88888");
+        var reg = _app.AuthService.Register("Lê Hoàng Nam", "0933445566", "nam.le@gmail.com", "secret6", "29E1-88888", "BAT-NAM-101");
         var regUser = (IDictionary<string, object?>)reg["user"]!;
-        Assert.Equal(AppSettings.WelcomeBonusVnd, regUser.AsLong("wallet_balance_vnd"));
-        Assert.NotNull(_app.BatteryRepo.GetUserActiveBattery(regUser.AsLong("id")));
+        Assert.Equal(0L, regUser.AsLong("wallet_balance_vnd"));
+        Assert.Equal(0L, regUser.AsLong("bonus_balance_vnd"));
+        Assert.Equal("BAT-NAM-101", _app.BatteryRepo.GetUserActiveBattery(regUser.AsLong("id"))!.AsString("battery_uid"));
+
+        var noBatEx = Assert.Throws<AppException>(() =>
+            _app.AuthService.Register("Trần Văn B", "0933445577", "b.tran@gmail.com", "secret6", "", ""));
+        Assert.Equal("INVALID_BATTERY_UID", noBatEx.Code);
+
+        var dupBatEx = Assert.Throws<AppException>(() =>
+            _app.AuthService.Register("Trần Văn C", "0933445588", "c.tran@gmail.com", "secret6", "", "BAT-NAM-101"));
+        Assert.Equal("BATTERY_UID_EXISTS", dupBatEx.Code);
 
         var rider = _app.UserRepo.GetByUsername("rider01")!;
         var qrWrong = _app.AuthService.IssueQrToken(rider.AsLong("id"), "STN-CG-02");
@@ -212,7 +221,17 @@ public sealed class ServiceUnitTests : IDisposable
         loy["bonusPoints"] = 45L;
         loy["feedbackSent"] = true;
         _app.IncidentRepo.SaveLoyalty(rid, loy);
-        Assert.Equal(45L, _app.IncidentRepo.GetLoyalty(rid).AsLong("bonusPoints"));
+        var savedLoy = _app.IncidentRepo.GetLoyalty(rid);
+        Assert.Equal(45L, savedLoy.AsLong("bonusPoints"));
+
+        // 30-day voucher expiration check
+        var oldClaim = DateTime.UtcNow.AddDays(-31).ToString("yyyy-MM-ddTHH:mm:ssZ");
+        savedLoy["voucherClaims"] = new Dictionary<string, object?>
+        {
+            ["CHAOBAN"] = new Dictionary<string, object?> { ["claimedAt"] = oldClaim },
+        };
+        _app.IncidentRepo.SaveLoyalty(rid, savedLoy);
+        Assert.True(_app.IncidentRepo.IsVoucherExpired(rid, "CHAOBAN"));
 
         // 1-time feedback constraint
         var fb1 = _app.IncidentRepo.CreateFeedback(rid, 5, "ui", "Đánh giá lần 1");
@@ -249,5 +268,61 @@ public sealed class ServiceUnitTests : IDisposable
         // Now Khoa can immediately initiate a swap on STN-HUST-01 without hitting NO_EMPTY_SLOT
         var sw2 = _app.SwapService.InitiateSwap(khoa.AsLong("id"), "STN-HUST-01", "RFID");
         Assert.Equal("AWAITING_RETURN", sw2.AsString("state"));
+    }
+
+    [Fact]
+    public void DualWalletWithdrawBmsRejectionRefundAndBatteryCustodyWork()
+    {
+        var reg = _app.AuthService.Register("Phạm Gia Huy", "0944556677", "huy@gmail.com", "secret6", "29B1-99999", "BAT-HUY-901");
+        var uid = ((IDictionary<string, object?>)reg["user"]!).AsLong("id");
+
+        // Topup 50k WALLET + credit 10k BONUS
+        _app.SwapService.TopupWallet(uid, 50000, "MOMO_QR");
+        var bonusRes = _app.SwapService.TopupWallet(uid, 10000, "FEEDBACK_REWARD");
+        Assert.Equal(50000, bonusRes.AsLong("wallet_balance_vnd"));
+        Assert.Equal(10000, bonusRes.AsLong("bonus_balance_vnd"));
+
+        // Bank withdraw cannot spend bonus balance
+        var wdDeny = Assert.Throws<AppException>(() =>
+            _app.SwapService.WithdrawWallet(uid, 55000, "Vietcombank", "1903686868", "PHAM GIA HUY"));
+        Assert.Equal("INSUFFICIENT_WALLET_BALANCE", wdDeny.Code);
+
+        var wdOk = _app.SwapService.WithdrawWallet(uid, 20000, "Vietcombank", "1903686868", "PHAM GIA HUY");
+        Assert.Equal(30000, wdOk.AsLong("wallet_balance_vnd"));
+        Assert.Equal(10000, wdOk.AsLong("bonus_balance_vnd"));
+
+        // Swap with faulty returned battery rejects, returns battery to user, and refunds deposit 100%
+        var swBad = _app.SwapService.InitiateSwap(uid, "STN-HUST-01", "RFID");
+        var uDuringHold = _app.UserRepo.GetById(uid)!;
+        Assert.Equal(30000, uDuringHold.AsLong("wallet_balance_vnd"));
+        Assert.Equal(0, uDuringHold.AsLong("bonus_balance_vnd")); // deposit deducted bonus first
+
+        var rejected = _app.SwapService.ConfirmBatteryReturned(swBad.AsString("session_code"), new Dictionary<string, object?>
+        {
+            ["temp_c"] = 64.0,
+            ["cell_delta_mv"] = 190.0,
+            ["soh"] = 68.0,
+        });
+        Assert.Equal("REJECTED", rejected.AsString("state"));
+        Assert.Equal(10000, rejected.AsLong("refunded_vnd"));
+        var uAfterReject = _app.UserRepo.GetById(uid)!;
+        Assert.Equal(30000, uAfterReject.AsLong("wallet_balance_vnd"));
+        Assert.Equal(10000, uAfterReject.AsLong("bonus_balance_vnd"));
+        Assert.Equal("BAT-HUY-901", _app.BatteryRepo.GetUserActiveBattery(uid)!.AsString("battery_uid"));
+
+        // Successful swap records last_user_id and battery_history
+        var swOk = _app.SwapService.InitiateSwap(uid, "STN-HUST-01", "RFID");
+        _app.SwapService.ConfirmBatteryReturned(swOk.AsString("session_code"), new Dictionary<string, object?>
+        {
+            ["soc"] = 30.0, ["soh"] = 97.0, ["temp_c"] = 30.0, ["cell_delta_mv"] = 12.0,
+        });
+        _app.SwapService.ConfirmBatteryDispensed(swOk.AsString("session_code"));
+
+        var oldBat = _app.BatteryRepo.GetByUid("BAT-HUY-901")!;
+        Assert.Equal(uid, oldBat.AsLong("last_user_id"));
+        var hist = _app.BatteryRepo.ListBatteryHistory("BAT-HUY-901");
+        Assert.Contains(hist, h => h.AsString("action") == "REJECTED_RETURN");
+        Assert.Contains(hist, h => h.AsString("action") == "RETURNED");
+        Assert.Contains(hist, h => h.AsString("action") == "REGISTERED");
     }
 }

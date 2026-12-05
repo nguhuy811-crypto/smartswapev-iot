@@ -22,9 +22,13 @@ internal static class SwapWalletEndpoints
             var user = EndpointHelpers.RequireAuth(ctx, c);
             var allFlag = ctx.Request.Query["all"].FirstOrDefault() == "1";
             long? uid = user.AsString("role") == UserRoles.Admin && allFlag ? null : user.AsLong("id");
+            var wal = user.AsLong("wallet_balance_vnd");
+            var bonus = user.AsLong("bonus_balance_vnd");
             return EndpointHelpers.Json(200, new Dictionary<string, object?>
             {
-                ["wallet_balance_vnd"] = user.AsLong("wallet_balance_vnd"),
+                ["wallet_balance_vnd"] = wal,
+                ["bonus_balance_vnd"] = bonus,
+                ["total_balance_vnd"] = wal + bonus,
                 ["transactions"] = c.SwapRepo.ListTransactions(uid, 50),
             });
         });
@@ -97,6 +101,18 @@ internal static class SwapWalletEndpoints
             var amount = body.AsLong("amount_vnd", 0);
             var method = body.ContainsKey("payment_method") ? body.AsString("payment_method", "MOMO_QR") : "MOMO_QR";
             return EndpointHelpers.Json(200, c.SwapService.TopupWallet(user.AsLong("id"), amount, method));
+        });
+
+        app.MapPost("/api/wallet/withdraw", async (HttpContext ctx, SmartSwapContainer c) =>
+        {
+            var user = EndpointHelpers.RequireAuth(ctx, c);
+            var body = await EndpointHelpers.ReadBodyAsync(ctx);
+            return EndpointHelpers.Json(200, c.SwapService.WithdrawWallet(
+                user.AsLong("id"),
+                body.AsLong("amount_vnd", 0),
+                body.AsString("bank_name"),
+                body.AsString("account_number"),
+                body.AsString("account_holder")));
         });
 
         app.MapGet("/api/admin/overview", (HttpContext ctx, SmartSwapContainer c) =>

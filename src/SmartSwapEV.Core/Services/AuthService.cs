@@ -30,15 +30,20 @@ public sealed partial class AuthService
     [GeneratedRegex(@"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")]
     private static partial Regex EmailRegex();
 
+    [GeneratedRegex(@"^[A-Z0-9][A-Z0-9_-]{3,31}$")]
+    private static partial Regex BatteryUidRegex();
+
     private readonly UserRepository _userRepo;
+    private readonly BatteryTelemetryRepository _batteryRepo;
     private readonly AppSettings _settings;
     private readonly byte[] _secret;
     private readonly object _otpLock = new();
     private readonly Dictionary<string, OtpEntry> _otpStore = new(StringComparer.Ordinal);
 
-    public AuthService(UserRepository userRepo, AppSettings settings)
+    public AuthService(UserRepository userRepo, BatteryTelemetryRepository batteryRepo, AppSettings settings)
     {
         _userRepo = userRepo;
+        _batteryRepo = batteryRepo;
         _settings = settings;
         _secret = Encoding.UTF8.GetBytes(settings.HmacSecret);
     }
@@ -96,12 +101,14 @@ public sealed partial class AuthService
         return CreateSession(user, "PASSWORD");
     }
 
-    public Dictionary<string, object?> Register(string fullName, string phone, string email, string password, string vehiclePlate = "")
+    public Dictionary<string, object?> Register(
+        string fullName, string phone, string email, string password, string vehiclePlate = "", string batteryUid = "")
     {
         var cleanName = (fullName ?? "").Trim();
         var cleanPhone = CryptoHelper.NormalizePhone(phone);
         var cleanEmail = (email ?? "").Trim().ToLowerInvariant();
         var cleanPlate = (vehiclePlate ?? "").Trim().ToUpperInvariant();
+        var cleanBat = (batteryUid ?? "").Trim().ToUpperInvariant();
 
         if (cleanName.Length < 2)
             throw new AppException("Vui lòng nhập họ tên", 400, "INVALID_NAME");
@@ -111,10 +118,14 @@ public sealed partial class AuthService
             throw new AppException("Địa chỉ Gmail/email không hợp lệ", 400, "INVALID_EMAIL");
         if ((password ?? "").Length < 6)
             throw new AppException("Mật khẩu phải có ít nhất 6 ký tự", 400, "WEAK_PASSWORD");
+        if (!BatteryUidRegex().IsMatch(cleanBat))
+            throw new AppException("Vui lòng nhập mã số pin trên xe hợp lệ (4–32 ký tự, VD: BAT-LFP-101)", 400, "INVALID_BATTERY_UID");
         if (_userRepo.PhoneTaken(cleanPhone))
             throw new AppException("Số điện thoại đã được đăng ký", 409, "PHONE_TAKEN");
         if (_userRepo.EmailTaken(cleanEmail))
             throw new AppException("Gmail/email đã được đăng ký", 409, "EMAIL_TAKEN");
+        if (_batteryRepo.GetByUid(cleanBat) is not null)
+            throw new AppException("Mã số pin này đã tồn tại trong hệ thống", 409, "BATTERY_UID_EXISTS");
 
         _userRepo.CreateRider(
             cleanName,
@@ -122,32 +133,22 @@ public sealed partial class AuthService
             cleanEmail,
             CryptoHelper.HashPassword(password!, iterations: _settings.Pbkdf2Iterations),
             cleanPlate,
-            AppSettings.WelcomeBonusVnd);
+            cleanBat);
 
         var user = _userRepo.GetByIdentifier(cleanPhone)!;
         var session = CreateSession(user, "PASSWORD");
-        session["welcome_bonus_vnd"] = AppSettings.WelcomeBonusVnd;
+        session["battery_uid"] = cleanBat;
         return session;
     }
 
-    public Dictionary<string, object?> Guest()
+    public Dictionary<string, object?> RegisterBatteryOnce(IDictionary<string, object?> user, string batteryUid)
     {
-        var phone = "";
-        for (var i = 0; i < 30; i++)
-        {
-            phone = "09" + RandomNumberGenerator.GetInt32(0, 100_000_000).ToString("D8");
-            if (!_userRepo.PhoneTaken(phone))
-                break;
-        }
-        var n = RandomNumberGenerator.GetInt32(1000, 10000);
-        var session = Register(
-            $"Khách dùng thử #{n}",
-            phone,
-            $"guest{n}{CryptoHelper.RandomHex(2)}@demo.local",
-            CryptoHelper.RandomUrlSafe(9),
-            $"29TEST-{n}");
-        session["guest"] = true;
-        return session;
+        if (user.AsBool("battery_registered_once"))
+            throw new AppException("Tài khoản đã thực hiện đăng ký mã pin ban đầu (chỉ được nhập 1 lần)", 409, "BATTERY_ALREADY_REGISTERED");
+        var cleanBat = (batteryUid ?? "").Trim().ToUpperInvariant();
+        if (!BatteryUidRegex().IsMatch(cleanBat))
+            throw new AppException("Mã số pin không hợp lệ (4–32 ký tự chữ/số/gạch ngang, VD: BAT-LFP-101)", 400, "INVALID_BATTERY_UID");
+        return _userRepo.RegisterBatteryOnce(user.AsLong("id"), cleanBat);
     }
 
     public void ChangePassword(IDictionary<string, object?> user, string oldPassword, string newPassword)
