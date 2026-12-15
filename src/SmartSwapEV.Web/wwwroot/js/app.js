@@ -94,6 +94,7 @@ IC.ticket = '<path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1a2 2 0 0 0 0 4v1a2 2 
 IC.book = '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>';
 IC.copy = '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>';
 IC.sparkle = '<path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7z"/><path d="M5 19l.8 2 .8-2 2-.8-2-.8-.8-2-.8 2-2 .8z"/>';
+const BRAND_LOGO_IMG = '<img src="/img/logo.svg" alt="SmartSwapEV" />';
 function icon(name, cls = "ic") {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[name] || ""}</svg>`;
 }
@@ -414,12 +415,23 @@ function renderAuth() {
       <button class="bio-btn" onclick="doBiometricLogin()" title="Đăng nhập bằng vân tay">${icon("finger")}</button></div>` : "";
 
   $("authScreen").innerHTML = `
-    <div class="auth-hero"><span class="orb o1"></span><span class="orb o2"></span>
-      <div class="hero-float"><div class="hf-top"><span>Pin LFP 60V</span><span>⚡ Đang sạc</span></div><div class="hf-big">86%</div><div class="hf-bar"><i></i></div></div>
-      <div class="brand"><div class="brand-logo">⚡</div><div><div class="brand-name">SmartSwapEV</div><div class="brand-sub" style="color:#9fb4cc">Đổi pin xe máy điện</div></div></div>
-      <div style="position:relative;z-index:1">
-        <div class="hero-title">Đổi pin trong <em>60 giây</em>.</div>
-        <p class="hero-sub">Quét QR đổi pin nhanh, kiểm tra BMS tự động.</p>
+    <div class="auth-hero">
+      <div class="brand"><div class="brand-logo">${BRAND_LOGO_IMG}</div><div><div class="brand-name">SmartSwap<span class="brand-ev">EV</span></div><div class="brand-sub" style="color:#8fa399">Mạng lưới đổi pin xe điện</div></div></div>
+      <div>
+        <span class="hero-kicker">LFP 60V · IoT CAN-Bus</span>
+        <div class="hero-title">Đổi pin nhanh trong <em>60 giây</em>.</div>
+        <p class="hero-sub">Quét QR xác thực tại trạm, kiểm tra BMS tự động và truy vết từng viên pin theo thời gian thực.</p>
+        <div class="hero-cabinet">
+          <div class="hc-head"><span>Tủ trạm <b>STN-HUST-01</b> · 6 ngăn</span><span class="hc-status"><i></i>Trực tuyến · BMS OK</span></div>
+          <div class="hc-bays">
+            <div class="hc-bay ready"><span>#1</span><b>98%</b><small>Sẵn sàng</small></div>
+            <div class="hc-bay ready"><span>#2</span><b>95%</b><small>Sẵn sàng</small></div>
+            <div class="hc-bay ready"><span>#3</span><b>92%</b><small>Sẵn sàng</small></div>
+            <div class="hc-bay chg"><span>#4</span><b>74%</b><small>Đang sạc</small></div>
+            <div class="hc-bay chg"><span>#5</span><b>66%</b><small>Đang sạc</small></div>
+            <div class="hc-bay"><span>#6</span><b>—</b><small>Trống</small></div>
+          </div>
+        </div>
         <div class="hero-features">
           <div class="hero-feature"><div class="hf-ic">${icon("qr")}</div><div><b>QR động / RFID</b>Hết hạn sau 5 phút</div></div>
           <div class="hero-feature"><div class="hf-ic">${icon("cpu")}</div><div><b>Kiểm tra BMS</b>Đạt chuẩn mới cho đổi</div></div>
@@ -427,10 +439,10 @@ function renderAuth() {
           <div class="hero-feature"><div class="hf-ic">${icon("wallet")}</div><div><b>Ví &amp; Thưởng</b>Rút tiền ví về ngân hàng</div></div>
         </div>
       </div>
-      <div class="hero-stats"><div><b>2</b><span>Trạm</span></div><div><b>12</b><span>Ngăn pin</span></div><div><b>24/7</b><span>Giám sát</span></div></div>
+      <div class="hero-stats"><div><b>2</b><span>Trạm Hà Nội</span></div><div><b>12</b><span>Ngăn pin thông minh</span></div><div><b>24/7</b><span>Giám sát BMS</span></div></div>
     </div>
     <div class="auth-panel"><div class="auth-card">
-      <div class="row-between" style="margin-bottom:18px"><div class="brand" style="padding:0"><div class="brand-logo" style="width:36px;height:36px;font-size:17px">⚡</div><div class="brand-name">SmartSwapEV</div></div>
+      <div class="row-between" style="margin-bottom:18px"><div class="brand" style="padding:0"><div class="brand-logo" style="width:32px;height:32px">${BRAND_LOGO_IMG}</div><div class="brand-name">SmartSwap<span class="brand-ev">EV</span></div></div>
         <div style="display:flex;gap:8px;align-items:center"><button type="button" class="btn btn-sm btn-ghost" onclick="openQuickGuide()">${icon("help")} Hướng dẫn</button><button class="icon-btn" onclick="toggleTheme()">${icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon")}</button></div></div>
       <h2>${tab === "register" ? "Tạo tài khoản" : "Đăng nhập"}</h2>
       <p class="lead">${tab === "register" ? "Nhập thông tin và mã số pin trên xe (1 lần)." : "Bằng SĐT hoặc Gmail đã đăng ký."}</p>
@@ -601,9 +613,14 @@ function togglePreview() {
   localStorage.setItem("ssev_preview", document.body.classList.contains("mobile-preview") ? "1" : "0");
   applyLayout(); renderChrome(); renderPage();
 }
+function syncThemeMeta(theme) {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", theme === "dark" ? "#0D100F" : "#00875A");
+}
 function toggleTheme() {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next; localStorage.setItem("ssev_theme", next);
+  syncThemeMeta(next);
   if (state.user) { renderChrome(); renderPage(); } else renderAuth();
 }
 function go(page) {
@@ -619,7 +636,7 @@ function renderChrome() {
   $("authScreen").classList.add("hidden"); $("shell").classList.remove("hidden");
   $("app").classList.toggle("role-admin", isAdmin());
   const bsub = document.querySelector(".brand-sub");
-  if (bsub) bsub.innerHTML = isAdmin() ? '<span class="noc-tag">⬢ NOC Admin</span>' : "Battery Swap Network";
+  if (bsub) bsub.innerHTML = isAdmin() ? '<span class="noc-tag">NOC Admin</span>' : "Mạng lưới đổi pin";
   if (!canAccess(state.page)) state.page = "home";
   const nav = getNav();
   const open = state.alerts.filter((a) => a.status === "OPEN").length;
@@ -744,17 +761,17 @@ function drawChart() {
   const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = 240;
   cv.width = w * dpr; cv.height = h * dpr; const c = cv.getContext("2d"); c.scale(dpr, dpr);
   const cs = getComputedStyle(document.documentElement), border = cs.getPropertyValue("--border"), muted = cs.getPropertyValue("--muted");
-  c.clearRect(0, 0, w, h); c.strokeStyle = border; c.lineWidth = 1; c.fillStyle = muted; c.font = "11px sans-serif";
+  c.clearRect(0, 0, w, h); c.strokeStyle = border; c.lineWidth = 1; c.fillStyle = muted; c.font = "11px 'JetBrains Mono', monospace";
   for (let i = 0; i <= 4; i++) { const y = 20 + ((h - 50) / 4) * i; c.beginPath(); c.moveTo(34, y); c.lineTo(w - 10, y); c.stroke(); c.fillText(String(Math.round(90 - (i * 90) / 4)), 4, y + 4); }
   const hist = state.history; if (!hist.length) { c.fillText("Đang thu thập dữ liệu cảm biến…", 50, h / 2); return; }
   const line = (vals, max, color, fill) => {
     const pts = vals.map((v, i) => [34 + (hist.length === 1 ? (w - 44) / 2 : (i / (hist.length - 1)) * (w - 44)), 20 + (h - 50) * (1 - Math.min(1, Math.max(0, v / max)))]);
-    if (fill) { const g = c.createLinearGradient(0, 20, 0, h - 30); g.addColorStop(0, color + "55"); g.addColorStop(1, color + "00"); c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.lineTo(pts[pts.length - 1][0], h - 30); c.lineTo(pts[0][0], h - 30); c.closePath(); c.fillStyle = g; c.fill(); }
+    if (fill) { const g = c.createLinearGradient(0, 20, 0, h - 30); g.addColorStop(0, color + "40"); g.addColorStop(1, color + "00"); c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.lineTo(pts[pts.length - 1][0], h - 30); c.lineTo(pts[0][0], h - 30); c.closePath(); c.fillStyle = g; c.fill(); }
     c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.strokeStyle = color; c.lineWidth = 2.4; c.lineJoin = "round"; c.stroke();
   };
-  line(hist.map((x) => +x.cabinet_temp_c || 28), 90, "#f59e0b", true);
-  line(hist.map((x) => ((+x.smoke_ppm || 15) / 600) * 90), 90, "#0ea5e9", false);
-  const last = hist[hist.length - 1]; c.fillStyle = "#f59e0b"; c.fillText(`● Nhiệt tủ ${(+last.cabinet_temp_c).toFixed(1)}°C`, 40, h - 8); c.fillStyle = "#0ea5e9"; c.fillText(`● Khói ${(+last.smoke_ppm).toFixed(0)} ppm`, 170, h - 8);
+  line(hist.map((x) => +x.cabinet_temp_c || 28), 90, "#d97706", true);
+  line(hist.map((x) => ((+x.smoke_ppm || 15) / 600) * 90), 90, "#0284c7", false);
+  const last = hist[hist.length - 1]; c.fillStyle = "#d97706"; c.fillText(`● Nhiệt tủ ${(+last.cabinet_temp_c).toFixed(1)}°C`, 40, h - 8); c.fillStyle = "#0284c7"; c.fillText(`● Khói ${(+last.smoke_ppm).toFixed(0)} ppm`, 180, h - 8);
 }
 
 /* ============================ 5. CÁC TRANG ============================ */
@@ -778,10 +795,21 @@ function riderHomePage() {
 
   const recent = state.swaps.slice(0, 4);
   return `<div class="stack">
-    <div class="hero-card"><div class="hero-row"><div><p>${greet},</p><h2>${esc(u.full_name)} 👋</h2></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="hero-chip">${icon("star")} ${esc(mi.tier)} · ${mi.points}đ</span></div></div>
-      <div class="tier-bar" style="background:rgba(255,255,255,.25)"><i style="width:${tierNext}%;background:#fff"></i></div>
-      <p style="margin-top:6px;font-size:12px">${mi.nextAt ? `Còn ${mi.nextAt - mi.points}đ lên hạng tiếp` : "Hạng cao nhất 🎉"}</p></div>
+    <div class="home-greeting">
+      <div class="hg-main">
+        <div class="hg-eyebrow"><span>${greet}</span>${nearest ? `<span>· Gần nhất: <b>${esc(nearest.station_code)}</b> (${distKm(nearest).toFixed(1)} km)</span>` : ""}</div>
+        <h2>${esc(u.full_name)}</h2>
+        <div class="hg-tier">
+          <span class="badge b-green">${icon("star")} Hạng ${esc(mi.tier)} · ${mi.points} điểm</span>
+          <div class="hg-track"><i style="width:${tierNext}%"></i></div>
+          <span class="muted">${mi.nextAt ? `Còn ${mi.nextAt - mi.points} điểm lên hạng tiếp` : "Hạng cao nhất"}</span>
+        </div>
+      </div>
+      <div class="hg-side">
+        <button class="btn btn-soft btn-sm" onclick="go('stations')">${icon("pin")} ${nearest ? `${readyCount(nearest)} pin đầy` : "Tìm trạm"}</button>
+        <button class="btn btn-primary" onclick="go('swap')">${icon("qr")} Quét QR đổi pin</button>
+      </div>
+    </div>
     ${banners.join("")}
     <div class="grid-2">
       <div class="card"><div class="card-head"><h3>Pin trên xe</h3>${b ? badge(b.bms_status) : ""}</div>
@@ -791,7 +819,7 @@ function riderHomePage() {
           <button class="btn btn-primary btn-block mt" onclick="go('swap')">${icon("swap")} Đổi pin ngay</button>`
         : `<div class="empty">${icon("battery", "ic")}<br>Chưa có pin gắn trên xe</div>`}</div>
       <div class="wallet-card"><div><div class="w-label">Tiền ví</div><div class="w-balance">${cnt("wal", state.wallet.wallet_balance_vnd || 0, { vnd: true })}</div>
-        <div class="hero-chip" style="margin-top:6px">🎁 Tiền thưởng: ${fmtVnd(state.wallet.bonus_balance_vnd || 0)}</div></div>
+        <div class="hero-chip" style="margin-top:6px">${icon("gift", "ic-xs")} Tiền thưởng: ${fmtVnd(state.wallet.bonus_balance_vnd || 0)}</div></div>
         <div class="w-row"><span class="small" style="opacity:.85">${esc(u.vehicle_plate || "—")}</span><button class="btn btn-sm" onclick="go('wallet')">${icon("wallet")} Quản lý ví</button></div></div>
     </div>
     <div class="quick-actions">
@@ -897,7 +925,7 @@ function donutSvg(parts, total, centerLabel) {
 function adminAnalytics() {
   const counts = {};
   state.stations.forEach((s) => s.slots.forEach((x) => { counts[x.status] = (counts[x.status] || 0) + 1; }));
-  const defs = [["READY", "Sẵn sàng", "#10d9a0"], ["CHARGING", "Đang sạc", "#38bdf8"], ["EMPTY", "Trống", "#64748b"], ["RESERVED", "Giữ chỗ", "#fbbf24"], ["FAULT", "Lỗi BMS", "#fb923c"], ["QUARANTINE", "Cách ly", "#fb5d6d"]];
+  const defs = [["READY", "Sẵn sàng", "#00875a"], ["CHARGING", "Đang sạc", "#0284c7"], ["EMPTY", "Trống", "#64748b"], ["RESERVED", "Giữ chỗ", "#d97706"], ["FAULT", "Lỗi BMS", "#ea580c"], ["QUARANTINE", "Cách ly", "#dc2626"]];
   const total = defs.reduce((a, [k]) => a + (counts[k] || 0), 0);
   return `<div class="analytics">
     <div class="card chart-card"><div class="card-head"><h3>Doanh thu 7 ngày gần nhất</h3><span class="sub">Từ các giao dịch đổi pin hoàn tất</span></div><canvas id="revChart"></canvas></div>
@@ -921,26 +949,26 @@ function drawRevenueChart() {
   const data = revenueSeries(), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = 220;
   cv.width = w * dpr; cv.height = h * dpr;
   const c = cv.getContext("2d"); c.scale(dpr, dpr);
-  const cs = getComputedStyle(cv), muted = cs.getPropertyValue("--muted").trim(), border = cs.getPropertyValue("--border").trim(), prim = cs.getPropertyValue("--primary").trim() || "#10d9a0";
+  const cs = getComputedStyle(cv), muted = cs.getPropertyValue("--muted").trim(), border = cs.getPropertyValue("--border").trim(), prim = cs.getPropertyValue("--primary").trim() || "#00875a";
   const max = Math.max(1, ...data.map((d) => d.v)) * 1.3, L = 16, R = 16, T = 26, B = 30, iw = w - L - R, ih = h - T - B;
   const pts = data.map((d, i) => [L + (i / (data.length - 1)) * iw, T + ih * (1 - d.v / max)]);
   c.strokeStyle = border; c.lineWidth = 1;
   for (let i = 0; i <= 3; i++) { const y = T + (ih * i) / 3; c.beginPath(); c.moveTo(L, y); c.lineTo(w - R, y); c.stroke(); }
   const path = () => { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], cx = (x0 + x1) / 2; c.bezierCurveTo(cx, y0, cx, y1, x1, y1); } };
-  const g = c.createLinearGradient(0, T, 0, T + ih); g.addColorStop(0, prim + "66"); g.addColorStop(1, prim + "00");
+  const g = c.createLinearGradient(0, T, 0, T + ih); g.addColorStop(0, prim + "40"); g.addColorStop(1, prim + "00");
   path(); c.lineTo(pts[pts.length - 1][0], T + ih); c.lineTo(pts[0][0], T + ih); c.closePath(); c.fillStyle = g; c.fill();
-  path(); c.strokeStyle = prim; c.lineWidth = 3; c.lineJoin = "round"; c.lineCap = "round"; c.stroke();
-  c.font = "600 11px Inter, sans-serif"; c.textAlign = "center";
+  path(); c.strokeStyle = prim; c.lineWidth = 2.5; c.lineJoin = "round"; c.lineCap = "round"; c.stroke();
+  c.font = "600 11px 'Be Vietnam Pro', sans-serif"; c.textAlign = "center";
   data.forEach((d, i) => {
     const [x, y] = pts[i];
     c.fillStyle = muted; c.fillText(d.label, x, h - 10);
     if (d.v > 0) {
-      c.beginPath(); c.arc(x, y, 5.5, 0, Math.PI * 2); c.fillStyle = prim; c.fill();
-      c.beginPath(); c.arc(x, y, 2.4, 0, Math.PI * 2); c.fillStyle = "#fff"; c.fill();
+      c.beginPath(); c.arc(x, y, 5, 0, Math.PI * 2); c.fillStyle = prim; c.fill();
+      c.beginPath(); c.arc(x, y, 2.2, 0, Math.PI * 2); c.fillStyle = "#fff"; c.fill();
       c.fillStyle = cs.getPropertyValue("--text").trim(); c.fillText(Math.round(d.v / 1000) + "k", x, y - 12);
     }
   });
-  if (!data.some((d) => d.v > 0)) { c.fillStyle = muted; c.font = "500 12px Inter, sans-serif"; c.fillText(w < 360 ? "Chưa có doanh thu 7 ngày qua" : "Chưa có doanh thu trong 7 ngày — hãy thử một phiên đổi pin!", w / 2, T + ih / 2 - 6); }
+  if (!data.some((d) => d.v > 0)) { c.fillStyle = muted; c.font = "500 12px 'Be Vietnam Pro', sans-serif"; c.fillText(w < 360 ? "Chưa có doanh thu 7 ngày qua" : "Chưa có doanh thu trong 7 ngày — hãy thử một phiên đổi pin!", w / 2, T + ih / 2 - 6); }
 }
 AFTER.home = () => { if (isAdmin()) drawRevenueChart(); };
 
@@ -968,12 +996,16 @@ function mapSvg() {
   const lats = sts.map((s) => s.lat).concat(state.pos.lat), lngs = sts.map((s) => s.lng).concat(state.pos.lng);
   const minLa = Math.min(...lats) - 0.01, maxLa = Math.max(...lats) + 0.01, minLn = Math.min(...lngs) - 0.01, maxLn = Math.max(...lngs) + 0.01;
   const W = 640, H = 300, X = (ln) => ((ln - minLn) / (maxLn - minLn)) * W, Y = (la) => H - ((la - minLa) / (maxLa - minLa)) * H;
-  const roads = [[0, 80, W, 110], [0, 210, W, 190], [120, 0, 170, H], [380, 0, 340, H], [0, 150, W, 150]].map(([a, b, c, d]) => `<path d="M${a} ${b} L${c} ${d}" stroke="var(--border)" stroke-width="9" stroke-linecap="round"/>`).join("");
-  const pins = sts.map((s) => { const x = X(s.lng), y = Y(s.lat), col = s.status === "ONLINE" ? "#10b981" : s.status === "EMERGENCY" ? "#ef4444" : "#f59e0b", sel = s.station_code === state.selectedStation;
-    return `<g class="map-pin" onclick="selectStation('${s.station_code}')"><circle class="ping" cx="${x}" cy="${y}" r="6" fill="${col}"/><circle class="pin-body" cx="${x}" cy="${y}" r="${sel ? 15 : 12}" fill="${col}" stroke="#fff" stroke-width="3"/>
-      <text x="${x}" y="${y + 4}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${readyCount(s)}</text><text x="${x}" y="${y - 22}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">${esc(s.station_code)}</text></g>`; }).join("");
-  const me = `<g><circle cx="${X(state.pos.lng)}" cy="${Y(state.pos.lat)}" r="18" fill="#0ea5e9" opacity=".2"/><circle cx="${X(state.pos.lng)}" cy="${Y(state.pos.lat)}" r="7" fill="#0ea5e9" stroke="#fff" stroke-width="3"/></g>`;
-  return `<div class="map-wrap"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice"><rect width="${W}" height="${H}" fill="var(--surface-2)"/>${roads}${pins}${me}</svg></div>`;
+  const minor = [[0, 48, W, 56], [0, 126, W, 118], [0, 248, W, 236], [90, 0, 110, H], [270, 0, 250, H], [475, 0, 460, H]].map(([a, b, c, d]) => `<path d="M${a} ${b} L${c} ${d}" stroke="var(--border)" stroke-width="2.5" stroke-linecap="round"/>`).join("");
+  const major = [[0, 88, W, 108], [0, 204, W, 186], [156, 0, 198, H], [392, 0, 348, H]].map(([a, b, c, d]) => `<path d="M${a} ${b} L${c} ${d}" stroke="var(--border-strong)" stroke-width="6.5" stroke-linecap="round"/>`).join("");
+  const features = `<path d="M${W - 88} 0 Q${W - 52} 135 ${W - 32} ${H}" fill="none" stroke="var(--accent-soft)" stroke-width="26" stroke-linecap="round"/><ellipse cx="${W * 0.56}" cy="${H * 0.43}" rx="34" ry="20" fill="var(--accent-soft)" stroke="var(--border)" stroke-width="1"/><rect x="34" y="64" width="66" height="40" rx="8" fill="var(--primary-soft)" opacity="0.6"/>`;
+  const pins = sts.map((s) => { const x = X(s.lng), y = Y(s.lat), col = s.status === "ONLINE" ? "#00875a" : s.status === "EMERGENCY" ? "#dc2626" : "#d97706", sel = s.station_code === state.selectedStation;
+    return `<g class="map-pin" onclick="selectStation('${s.station_code}')"><circle class="ping" cx="${x}" cy="${y}" r="6" fill="${col}"/><circle class="pin-body" cx="${x}" cy="${y}" r="${sel ? 15 : 12}" fill="${col}" stroke="var(--surface-solid)" stroke-width="3"/>
+      <text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11.5" font-weight="700" font-family="JetBrains Mono, monospace" fill="#fff">${readyCount(s)}</text>
+      <rect x="${x - 44}" y="${y - 36}" width="88" height="19" rx="5" fill="var(--surface-solid)" stroke="${sel ? col : "var(--border-strong)"}" stroke-width="1"/>
+      <text x="${x}" y="${y - 23}" text-anchor="middle" font-size="10.5" font-weight="700" font-family="JetBrains Mono, monospace" fill="var(--text)">${esc(s.station_code)}</text></g>`; }).join("");
+  const me = `<g><circle cx="${X(state.pos.lng)}" cy="${Y(state.pos.lat)}" r="16" fill="#0284c7" opacity=".18"/><circle cx="${X(state.pos.lng)}" cy="${Y(state.pos.lat)}" r="6.5" fill="#0284c7" stroke="var(--surface-solid)" stroke-width="2.5"/></g>`;
+  return `<div class="map-wrap"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice"><rect width="${W}" height="${H}" fill="var(--surface-2)"/>${features}${minor}${major}${pins}${me}</svg></div>`;
 }
 PAGES.stations = () => {
   const st = stationOf(state.selectedStation) || state.stations[0];
@@ -1108,7 +1140,7 @@ async function startSwap() {
   finally { state.swapBusy = false; renderPage(); }
 }
 function showRejectedModal(sw) {
-  openModal(`<div class="modal-center"><div class="success-ic" style="background:linear-gradient(135deg,#fb5d6d,#e11d48);color:#fff">${icon("alert")}</div>
+  openModal(`<div class="modal-center"><div class="success-ic" style="background:var(--danger);color:#fff">${icon("alert")}</div>
     <h3>Pin trả lại không đạt yêu cầu</h3>
     <p class="muted" style="font-size:13.5px;line-height:1.55;margin-bottom:14px">Hệ thống BMS phát hiện <b>${esc(sw.rejection_reason || "pin lỗi")}</b> trên pin <b>${esc(sw.returned_battery_uid || "")}</b>.</p>
     <div style="text-align:left">
@@ -1325,7 +1357,7 @@ PAGES.safety = () => {
     ${safetyConsole()}
     ${adminSection()}
     <div class="card"><div class="card-head"><h3>Trung tâm cảnh báo &amp; Xử lý sự cố</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><div class="filter-chips">${[["OPEN", "Mới"], ["ACKNOWLEDGED", "Đã xác nhận"], ["RESOLVED", "Đã xử lý"], ["ALL", "Tất cả"]].map(([k, l]) => `<span class="chip ${f === k ? "active" : ""}" onclick="state.alertFilter='${k}';renderPage()">${l}</span>`).join("")}</div>
-      <button class="btn btn-sm btn-ghost" onclick="state.alarmSound=!state.alarmSound;renderPage()">${state.alarmSound ? "🔔 Còi web: Bật" : "🔕 Còi web: Tắt"}</button></div></div>${alertsHtml}</div></div>`;
+      <button class="btn btn-sm btn-ghost" onclick="state.alarmSound=!state.alarmSound;renderPage()">${icon("bell")} ${state.alarmSound ? "Còi web: Bật" : "Còi web: Tắt"}</button></div></div>${alertsHtml}</div></div>`;
 };
 /* =====================================================================
    TRUNG TÂM AN TOÀN: mức an toàn (từ - đến) · thực tế hiện tại · đề xuất xử lý · kịch bản sự cố
@@ -1352,8 +1384,8 @@ function zoneRow({ label, ic, value, unit, min, max, warn, crit, dir, dec = 1, n
   const p = (v) => Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100));
   const pw = p(warn), pc = p(crit);
   const bg = dir === "high"
-    ? `linear-gradient(90deg,#10d9a0 0 ${pw}%,#fbbf24 ${pw}% ${pc}%,#fb5d6d ${pc}% 100%)`
-    : `linear-gradient(90deg,#fb5d6d 0 ${pc}%,#fbbf24 ${pc}% ${pw}%,#10d9a0 ${pw}% 100%)`;
+    ? `linear-gradient(90deg,#10b981 0 ${pw}%,#f59e0b ${pw}% ${pc}%,#dc2626 ${pc}% 100%)`
+    : `linear-gradient(90deg,#dc2626 0 ${pc}%,#f59e0b ${pc}% ${pw}%,#10b981 ${pw}% 100%)`;
   const rng = dir === "high"
     ? `<span class="z0">An toàn &lt; ${warn}${unit}</span><span class="z1">Cảnh báo ${warn} – ${crit}${unit}</span><span class="z2">Nguy hiểm ≥ ${crit}${unit}</span>`
     : `<span class="z0">An toàn &gt; ${warn}${unit}</span><span class="z1">Cảnh báo ${crit} – ${warn}${unit}</span><span class="z2">Nguy hiểm ≤ ${crit}${unit}</span>`;
@@ -1456,12 +1488,12 @@ async function activatePlaybook(id) {
 function showPlaybookResult(r) {
   const sev = r.playbook.severity === "CRITICAL";
   window.__pbAlertId = r.alert && r.alert.id;
-  openModal(`<div class="modal-center"><div class="success-ic" style="${sev ? "background:linear-gradient(135deg,#fb5d6d,#e11d48);color:#fff" : ""}">${icon(sev ? "siren" : "check")}</div>
+  openModal(`<div class="modal-center"><div class="success-ic" style="${sev ? "background:var(--danger);color:#fff" : ""}">${icon(sev ? "siren" : "check")}</div>
     <h3>Đã kích hoạt: ${esc(r.playbook.title)}</h3><p class="muted small">${esc(curCode())} · Ngăn #${r.slot_number} · ${sev ? "Mức NGHIÊM TRỌNG" : "Mức CẢNH BÁO"}</p></div>
-    <div class="pb-sec"><b>✅ Đã tự động cài đặt</b><ul>${r.steps_done.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>
-    <div class="pb-sec"><b>🔔 Đã báo động &amp; gửi thông báo</b><ul><li>Cảnh báo #${r.alert ? r.alert.id : "-"} (${esc(r.alert ? r.alert.severity : "")}) đã ghi vào Trung tâm cảnh báo &amp; Nhật ký</li>
+    <div class="pb-sec"><b>Đã tự động cài đặt</b><ul>${r.steps_done.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>
+    <div class="pb-sec"><b>Đã báo động &amp; gửi thông báo</b><ul><li>Cảnh báo #${r.alert ? r.alert.id : "-"} (${esc(r.alert ? r.alert.severity : "")}) đã ghi vào Trung tâm cảnh báo &amp; Nhật ký</li>
       <li>${r.notice_sent ? `Thông báo đã gửi tới khách hàng: “${esc(r.notice_sent.title)}”` : "Không cần thông báo khách hàng cho kịch bản này"}</li></ul></div>
-    <div class="pb-sec warn"><b>📋 Hướng giải quyết tiếp theo</b><ol>${r.resolution.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>
+    <div class="pb-sec warn"><b>Hướng giải quyết tiếp theo</b><ol>${r.resolution.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>
     ${incidentChoice(r)}<div class="row-between" style="margin-top:14px"><button class="btn btn-ghost" style="flex:1" onclick="closeModal()">Đóng</button>
       <button class="btn btn-primary" style="flex:1" onclick="resolvePlaybookAlert()">Đánh dấu đã xử lý</button></div>`);
 }
@@ -1472,8 +1504,8 @@ async function resolvePlaybookAlert() {
 function incidentChoice(r) {
   const inc = r.incident; if (!inc) return "";
   return `<div class="pb-choice"><b>Chọn cách giải quyết (${inc.steps.length} bước)</b>
-    <div class="row-between" style="margin-top:10px;gap:8px"><button class="btn btn-ghost" style="flex:1" onclick="closeModal();document.getElementById('incidentPanel')&&document.getElementById('incidentPanel').scrollIntoView({behavior:'smooth',block:'start'})">👆 Tự xử lý từng bước</button>
-      <button class="btn btn-primary" style="flex:1" onclick="closeModal();toggleIncAuto(${inc.id}, true)">⚡ Tự động giải quyết</button></div>
+    <div class="row-between" style="margin-top:10px;gap:8px"><button class="btn btn-ghost" style="flex:1" onclick="closeModal();document.getElementById('incidentPanel')&&document.getElementById('incidentPanel').scrollIntoView({behavior:'smooth',block:'start'})">Tự xử lý từng bước</button>
+      <button class="btn btn-primary" style="flex:1" onclick="closeModal();toggleIncAuto(${inc.id}, true)">${icon("bolt")} Tự động giải quyết</button></div>
     <div class="small muted" style="margin-top:8px">Trạng thái hiện tại: Tự động giải quyết <b>${inc.auto_mode ? "ĐANG BẬT" : "TẮT"}</b> — có thể bật/tắt bất cứ lúc nào trong Trung tâm xử lý sự cố.</div></div>`;
 }
 function incidentCard(inc) {
@@ -1485,11 +1517,11 @@ function incidentCard(inc) {
     const nextIdx = inc.steps.findIndex((x) => !x.done);
     return `<div class="inc-step ${s.done ? "done" : i === nextIdx ? "next" : ""}"><span class="is-dot">${s.done ? icon("check") : i + 1}</span>
       <div class="is-main"><b>${esc(s.label)}</b><div class="small muted">${kindTxt}${s.done ? ` · xong ${fmtTime(s.done_at)} bởi ${esc(s.done_by || "")}` : ""}</div>
-        ${s.waiting && !s.done ? `<div class="is-wait">⏳ ${esc(s.waiting)}</div>` : ""}${s.note ? `<div class="is-wait" style="color:var(--muted)">${esc(s.note)}</div>` : ""}</div>${btn}</div>`;
+        ${s.waiting && !s.done ? `<div class="is-wait">Đang chờ: ${esc(s.waiting)}</div>` : ""}${s.note ? `<div class="is-wait" style="color:var(--muted)">${esc(s.note)}</div>` : ""}</div>${btn}</div>`;
   }).join("");
   return `<div class="inc-card ${inc.status === "RESOLVED" ? "closed" : ""}"><div class="inc-head"><div><b>${esc(inc.title)}</b><div class="small muted">${esc(inc.station_code)} · Ngăn #${inc.slot_number || "-"} · bắt đầu ${fmtTime(inc.created_at)}</div></div>
       <span class="badge ${sevCls}">${inc.severity === "CRITICAL" ? "NGHIÊM TRỌNG" : "CẢNH BÁO"}</span></div>
-    <div class="inc-progress"><div class="tier-bar" style="background:var(--surface-3);margin:0"><i style="width:${pct}%;background:var(--grad);box-shadow:none"></i></div><span>${done}/${total} bước</span></div>
+    <div class="inc-progress"><div class="tier-bar" style="background:var(--surface-3);margin:0"><i style="width:${pct}%;background:var(--primary)"></i></div><span>${done}/${total} bước</span></div>
     ${inc.status === "OPEN" ? `<div class="auto-switch"><span><b>${icon("bolt")} Tự động giải quyết</b><small>${inc.auto_mode ? "Đang bật — hệ thống tự chạy từng bước (3 giây/bước), chờ điều kiện an toàn khi cần" : "Đang tắt — bạn tự xử lý từng bước bên dưới"}</small></span>
       <label class="switch"><input type="checkbox" ${inc.auto_mode ? "checked" : ""} onchange="toggleIncAuto(${inc.id}, this.checked)"><span class="track"></span></label></div>` : `<div class="small" style="color:var(--primary);font-weight:700">✔ Đã giải quyết ${fmtTime(inc.resolved_at)}</div>`}
     <div class="inc-steps">${steps}</div>
@@ -1563,7 +1595,7 @@ function safetyConsole() {
           : `<div class="empty">${icon("shield", "ic")}<br>Không có đề xuất — mọi thứ đang ổn định</div>`}
         <div class="rec-tools"><button class="btn btn-sm btn-ghost" onclick="cutAll()">${icon("bolt")} Master Cut-off</button><button class="btn btn-sm btn-ghost" onclick="sx('SET_BUZZER',1,{buzzer_on:false},'Đã tắt còi')">${icon("bell")} Tắt còi</button></div></div></div>
     <div class="card"><div class="card-head"><div><h3>Kịch bản sự cố &amp; cách giải quyết</h3><div class="sub">Từ mức trung bình đến tồi tệ nhất · bấm nút để thực thi trên trạm đang chọn (${esc(st.station_code)})</div></div>
-      <div class="demo-sim"><button class="btn btn-sm btn-danger" onclick="demoSim('thermal_runaway')">🔥 Cháy pin</button><button class="btn btn-sm btn-warn" onclick="demoSim('bms_fault')">⚠️ Lệch cell</button><button class="btn btn-sm btn-ghost" onclick="demoSim('wifi_loss')">📡 Mất mạng</button><button class="btn btn-sm btn-soft" onclick="demoSim('normal')">✅ Bình thường</button></div></div>
+      <div class="demo-sim"><button class="btn btn-sm btn-danger" onclick="demoSim('thermal_runaway')">${icon("siren")} Cháy pin</button><button class="btn btn-sm btn-warn" onclick="demoSim('bms_fault')">${icon("alert")} Lệch cell</button><button class="btn btn-sm btn-ghost" onclick="demoSim('wifi_loss')">Mất mạng</button><button class="btn btn-sm btn-soft" onclick="demoSim('normal')">${icon("check")} Bình thường</button></div></div>
       <div class="scn-grid">${SAFETY_SCENARIOS.map((sc) => `<div class="scn-card L${sc.lvl} ${sc.id === "runaway" ? "worst" : ""}"><div class="scn-head"><span class="rc-ic">${icon(sc.ic)}</span><div><b>${sc.title}</b><div class="small muted">${sc.sign}</div></div><span class="badge ${sc.id === "runaway" ? "b-red" : sc.lvl === 2 ? "b-warn" : "b-blue"}">${sc.tag}</span></div>
         <div class="scn-risk">⚠ ${sc.risk}</div><ol>${sc.steps.map((s) => `<li>${s}</li>`).join("")}</ol>
         <div class="auto-box"><div class="ab-title">${icon("bolt")} Bấm 1 phát sẽ tự động:</div><ul>${(PB_AUTO[sc.id] || []).map((s) => `<li>${s}</li>`).join("")}</ul>
@@ -1720,21 +1752,21 @@ PAGES.feedback = () => {
         </div>
         <p style="margin:6px 0 0;font-size:14px;line-height:1.55;color:var(--text-1)">${myFb ? esc(myFb.comment || "(Không có nhận xét)") : "Đã ghi nhận đánh giá."}</p>
       </div>
-      <p class="small muted" style="margin:12px 0 0">🔒 Giới hạn 1 lượt / tài khoản.</p>`
+      <p class="small muted" style="margin:12px 0 0">Giới hạn 1 lượt / tài khoản.</p>`
     : `<div class="stars" id="fbStars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${state.fbRating >= n ? "on" : ""}" onclick="setFbRating(${n})">★</button>`).join("")}</div>
       <label class="field" style="margin-top:14px"><span>Chủ đề</span><select class="select" id="fbCat">${cats.map(([k, l2]) => `<option value="${k}">${l2}</option>`).join("")}</select></label>
       <label class="field"><span>Nhận xét</span><textarea class="input" id="fbText" rows="4" placeholder="Chia sẻ trải nghiệm (≥ 10 ký tự để nhận quà)..."></textarea></label>
       <button class="btn btn-primary btn-block btn-lg" onclick="submitFeedback()">${icon("star")} Gửi đánh giá</button>
       <p class="small muted" style="margin:10px 0 0">Chỉ gửi 1 lần cho mỗi tài khoản.</p>`;
   return `<div class="grid-2"><div class="card"><div class="card-head"><div><h3>Đánh giá ứng dụng</h3><div class="sub">Góp ý để SmartSwapEV tốt hơn</div></div>
-      <span class="badge ${alreadySent ? "b-green" : "b-warn"}">${alreadySent ? "✔ Đã gửi đánh giá" : "🎁 1 lần"}</span></div>
+      <span class="badge ${alreadySent ? "b-green" : "b-warn"}">${alreadySent ? "Đã gửi đánh giá" : "1 lần"}</span></div>
     ${statusBanner}${leftBody}</div>
     <div class="stack">
       <div class="card"><div class="card-head"><div><h3>Phần thưởng đánh giá</h3><div class="sub">Tặng ngay khi gửi</div></div><span class="badge b-green">Tức thì</span></div>
         <div class="onboard-list">
           <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "1"}</div><div class="is-main"><b>Chọn sao + ≥ 10 ký tự</b><span class="small muted">+20 điểm &amp; Voucher <code>GOPY15</code> (-15.000đ, HSD 30 ngày)</span></div></div>
           <div class="ob-item ${l.feedbackRewarded ? "done" : ""}"><div class="ob-dot">${l.feedbackRewarded ? icon("check") : "2"}</div><div class="is-main"><b>Đánh giá ≥ 4★ + ≥ 15 ký tự</b><span class="small muted">Thưởng thêm +10.000đ vào Tiền thưởng (dùng đổi pin)</span></div></div>
-          <div class="ob-item ${alreadySent ? "done" : ""}"><div class="ob-dot">${alreadySent ? icon("check") : "🔒"}</div><div class="is-main"><b>Giới hạn 1 lượt / tài khoản</b><span class="small muted">Mỗi tài khoản gửi 1 lần duy nhất</span></div></div>
+          <div class="ob-item ${alreadySent ? "done" : ""}"><div class="ob-dot">${alreadySent ? icon("check") : icon("lock")}</div><div class="is-main"><b>Giới hạn 1 lượt / tài khoản</b><span class="small muted">Mỗi tài khoản gửi 1 lần duy nhất</span></div></div>
         </div>
       </div>
     </div></div>`;
@@ -1768,7 +1800,7 @@ async function submitFeedback() {
       state.fbRating = 0;
       if ($("fbText")) $("fbText").value = "";
       await refreshCore();
-      openModal(`<div class="modal-center"><div class="success-ic" style="font-size:34px">🎉</div><h3>🎉 Cảm ơn đánh giá của bạn!</h3>
+      openModal(`<div class="modal-center"><div class="success-ic">${icon("check")}</div><h3>Cảm ơn đánh giá của bạn!</h3>
         <p class="muted" style="font-size:13.5px;line-height:1.55;margin-bottom:14px">Bạn vừa mở khóa gói quà cảm ơn thành công:</p>
         <div class="onboard-list" style="text-align:left;margin-bottom:18px">
           <div class="ob-item done"><div class="ob-dot">${icon("check")}</div><div class="is-main"><b>+20 điểm Tri ân</b><span class="small muted">Đã cộng vào thẻ thành viên</span></div></div>
@@ -1781,7 +1813,7 @@ async function submitFeedback() {
       await saveLoyalty(l);
       state.fbRating = 0;
       if ($("fbText")) $("fbText").value = "";
-      toast("Cảm ơn bạn đã gửi đánh giá! Đã ghi nhận lượt đánh giá duy nhất của tài khoản 💚", "success", 4500);
+      toast("Cảm ơn bạn đã gửi đánh giá! Đã ghi nhận lượt đánh giá duy nhất của tài khoản.", "success", 4500);
       renderPage();
     }
   } catch (e) {
@@ -2078,11 +2110,11 @@ async function openDailyGift() {
     title = "Khá may mắn! +12 điểm Tri ân!"; desc = "Nhận thưởng điểm cao hôm nay — tiến gần hơn tới Voucher giảm giá.";
   } else if (r < 0.95) {
     stampVoucher(l, "QUABIMAT");
-    title = "🍀 May mắn! Voucher giảm 10.000 đ (QUABIMAT)"; desc = "HSD 30 ngày · Đã lưu vào Kho Voucher — áp dụng ngay khi đổi pin.";
+    title = "May mắn! Voucher giảm 10.000 đ (QUABIMAT)"; desc = "HSD 30 ngày · Đã lưu vào Kho Voucher — áp dụng ngay khi đổi pin.";
   } else {
     try {
       await post("/api/wallet/topup", { amount_vnd: 10000, payment_method: "DAILY_GIFT" });
-      title = "🎊 Trúng lớn! +10.000đ Tiền thưởng!"; desc = "Đã cộng vào Tiền thưởng (không hết hạn, dùng để đổi pin).";
+      title = "Trúng lớn! +10.000đ Tiền thưởng!"; desc = "Đã cộng vào Tiền thưởng (không hết hạn, dùng để đổi pin).";
     } catch (_) {
       l.bonusPoints = (l.bonusPoints || 0) + 15;
       title = "Tặng +15 điểm Tri ân!"; desc = "Điểm thưởng đã được cộng vào thẻ thành viên.";
@@ -2091,7 +2123,7 @@ async function openDailyGift() {
   await saveLoyalty(l);
   await refreshCore({ render: false });
   renderChrome(); renderPage();
-  openModal(`<div class="modal-center"><div class="success-ic" style="font-size:34px">🎁</div><h3>${title}</h3>
+  openModal(`<div class="modal-center"><div class="success-ic">${icon("gift")}</div><h3>${title}</h3>
     <p class="muted" style="font-size:13.5px;line-height:1.55;margin-bottom:18px">${desc}</p>
     <button class="btn btn-primary btn-block btn-lg" onclick="closeModal()">Tuyệt vời!</button></div>`);
 }
@@ -2206,7 +2238,7 @@ async function adminCreatePromo(ev) {
   try {
     await post("/api/promos", { code, title, desc, type, value: val, max: type === "pct" ? max : val, tag: "Mới" });
     if ($("prSendNotice") && $("prSendNotice").checked) {
-      try { await post("/api/notices", { title: `🎁 Ưu đãi mới: ${code}`, message: `${title} — Nhập mã ${code} tại mục Ưu đãi & Tri ân!`, level: "info", station_code: "PROMO" }); } catch (_) {}
+      try { await post("/api/notices", { title: `Ưu đãi mới: ${code}`, message: `${title} — Nhập mã ${code} tại mục Ưu đãi & Tri ân!`, level: "info", station_code: "PROMO" }); } catch (_) {}
     }
     toast(`Đã phát hành mã ưu đãi ${code}`, "success");
     await refreshCore();
@@ -2215,7 +2247,7 @@ async function adminCreatePromo(ev) {
 async function adminBroadcastPromo(code) {
   const p = findPromoByCode(code); if (!p) return;
   try {
-    await post("/api/notices", { title: `🎉 Tri ân khách hàng: Mã ${p.code}`, message: `${p.title}. Vào mục Ưu đãi & Tri ân để nhận và dùng ngay!`, level: "info", station_code: "PROMO" });
+    await post("/api/notices", { title: `Tri ân khách hàng: Mã ${p.code}`, message: `${p.title}. Vào mục Ưu đãi & Tri ân để nhận và dùng ngay!`, level: "info", station_code: "PROMO" });
     toast(`Đã phát thông báo mã ${p.code} tới toàn bộ khách hàng`, "success");
     await refreshCore();
   } catch (e) { toast(e.message, "error"); }
@@ -2235,7 +2267,7 @@ PAGES.rewards = () => {
       <div class="kpis">
         <div class="kpi"><span>Chương trình đang chạy</span><b style="color:var(--primary)">${promos.length}</b></div>
         <div class="kpi"><span>Ưu đãi hạng Bạc / Vàng / KC</span><b>5% · 10% · 15%</b></div>
-        <div class="kpi"><span>Quà điểm danh &amp; Ngày</span><b>+5đ · 🎁</b></div>
+        <div class="kpi"><span>Quà điểm danh &amp; Ngày</span><b>+5 điểm/ngày</b></div>
         <div class="kpi"><span>Thưởng giới thiệu bạn</span><b>20.000 đ</b></div>
       </div>
       <div class="grid-2">
@@ -2256,10 +2288,10 @@ PAGES.rewards = () => {
         </div>
         <div class="card"><div class="card-head"><h3>Chính sách hạng Thành viên tự động</h3></div>
           <div class="onboard-list">
-            <div class="ob-item"><div class="ob-dot">🥉</div><div class="is-main"><b>Hạng Đồng (0–99 điểm)</b><span class="small muted">Nhận mã Chào bạn mới CHAOBAN -10.000đ + Điểm danh hàng ngày</span></div></div>
-            <div class="ob-item"><div class="ob-dot">🥈</div><div class="is-main"><b>Hạng Bạc (100+ điểm)</b><span class="small muted">Tự động giảm <b>5%</b> mọi lượt đổi pin (cộng dồn voucher)</span></div></div>
-            <div class="ob-item"><div class="ob-dot">🥇</div><div class="is-main"><b>Hạng Vàng (300+ điểm)</b><span class="small muted">Tự động giảm <b>10%</b> mọi lượt đổi pin + ưu tiên giữ pin đầy</span></div></div>
-            <div class="ob-item done"><div class="ob-dot">💎</div><div class="is-main"><b>Hạng Kim cương (600+ điểm)</b><span class="small muted">Tự động giảm <b>15%</b> trọn đời + quà sinh nhật / nâng cấp</span></div></div>
+            <div class="ob-item"><div class="ob-dot">I</div><div class="is-main"><b>Hạng Đồng (0–99 điểm)</b><span class="small muted">Nhận mã Chào bạn mới CHAOBAN -10.000đ + Điểm danh hàng ngày</span></div></div>
+            <div class="ob-item"><div class="ob-dot">II</div><div class="is-main"><b>Hạng Bạc (100+ điểm)</b><span class="small muted">Tự động giảm <b>5%</b> mọi lượt đổi pin (cộng dồn voucher)</span></div></div>
+            <div class="ob-item"><div class="ob-dot">III</div><div class="is-main"><b>Hạng Vàng (300+ điểm)</b><span class="small muted">Tự động giảm <b>10%</b> mọi lượt đổi pin + ưu tiên giữ pin đầy</span></div></div>
+            <div class="ob-item done"><div class="ob-dot">IV</div><div class="is-main"><b>Hạng Kim cương (600+ điểm)</b><span class="small muted">Tự động giảm <b>15%</b> trọn đời + quà sinh nhật / nâng cấp</span></div></div>
           </div>
         </div>
       </div>
@@ -2293,12 +2325,12 @@ PAGES.rewards = () => {
         <div style="text-align:right"><div class="hero-chip">${availableUserVouchers().length} voucher</div></div>
       </div>
       <div class="tier-bar"><i style="width:${tierPctBar}%"></i></div>
-      <div style="font-size:12px;margin-top:6px;opacity:.9">${info.nextAt ? `Còn ${info.nextAt - info.points} điểm lên hạng tiếp` : "Hạng cao nhất (-15%) 🎉"}</div>
+      <div style="font-size:12px;margin-top:6px;opacity:.9">${info.nextAt ? `Còn ${info.nextAt - info.points} điểm lên hạng tiếp` : "Hạng cao nhất (-15%)"}</div>
       <div class="tier-perks">
-        <div class="tp-item ${info.tier === "Đồng" ? "active" : ""}">🥉 <b>Đồng</b><br>0–99đ · 0%</div>
-        <div class="tp-item ${info.tier === "Bạc" ? "active" : ""}">🥈 <b>Bạc</b><br>100+đ · -5%</div>
-        <div class="tp-item ${info.tier === "Vàng" ? "active" : ""}">🥇 <b>Vàng</b><br>300+đ · -10%</div>
-        <div class="tp-item ${info.tier === "Kim cương" ? "active" : ""}">💎 <b>Kim cương</b><br>600+đ · -15%</div>
+        <div class="tp-item ${info.tier === "Đồng" ? "active" : ""}"><b>Đồng</b><br>0–99đ · 0%</div>
+        <div class="tp-item ${info.tier === "Bạc" ? "active" : ""}"><b>Bạc</b><br>100+đ · -5%</div>
+        <div class="tp-item ${info.tier === "Vàng" ? "active" : ""}"><b>Vàng</b><br>300+đ · -10%</div>
+        <div class="tp-item ${info.tier === "Kim cương" ? "active" : ""}"><b>Kim cương</b><br>600+đ · -15%</div>
       </div>
     </div>
 
@@ -2308,7 +2340,7 @@ PAGES.rewards = () => {
           <span class="badge b-green">${l.checkinDates.length} ngày</span></div>
         <div class="checkin-grid">
           ${[1, 2, 3, 4, 5, 6, 7].map((d) => `<div class="ck-day ${d <= streakCnt ? "done" : ""} ${d === 7 ? "bonus" : ""}">
-            <span>Ng ${d}</span><b>${d === 7 ? "🎁 +15đ" : "+5đ"}</b><span>${d <= streakCnt ? "✔" : "•"}</span>
+            <span>Ng ${d}</span><b>${d === 7 ? "+15đ" : "+5đ"}</b><span>${d <= streakCnt ? "✔" : "•"}</span>
           </div>`).join("")}
         </div>
         <button class="btn ${checkedToday ? "btn-ghost" : "btn-primary"} btn-block" onclick="doCheckin()" ${checkedToday ? "disabled" : ""}>
@@ -2317,11 +2349,11 @@ PAGES.rewards = () => {
       </div>
       <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:14px">
         <div class="gift-box">
-          <div class="gift-ic">🎁</div>
+          <div class="gift-ic">${icon("gift")}</div>
           <div style="flex:1;min-width:160px"><b style="font-size:15px">Hộp quà mỗi ngày</b>
             <p class="small muted" style="margin:4px 0 10px">+5–12đ · May mắn trúng Voucher -10k hoặc +10k Tiền thưởng.</p>
             <button class="btn btn-sm ${giftOpened ? "btn-ghost" : "btn-primary"}" onclick="openDailyGift()" ${giftOpened ? "disabled" : ""}>
-              ${giftOpened ? "Đã mở hôm nay" : "✨ Mở hộp quà"}
+              ${giftOpened ? "Đã mở hôm nay" : "Mở hộp quà"}
             </button>
           </div>
         </div>
@@ -2367,15 +2399,15 @@ PAGES.rewards = () => {
 
     <div class="card"><div class="card-head"><div><h3>Đổi điểm lấy quà</h3><div class="sub">Điểm khả dụng: <b>${info.points} điểm</b></div></div></div>
       <div class="grid-2" style="gap:10px">
-        <div class="ob-item"><div class="ob-dot">🎫</div><div class="is-main"><b>Voucher -10.000đ (QUADIEM10)</b><span class="small muted">120 điểm · HSD 30 ngày</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v10')">Đổi 120đ</button></div>
-        <div class="ob-item"><div class="ob-dot">🎟️</div><div class="is-main"><b>Voucher -15.000đ (QUADIEM15)</b><span class="small muted">180 điểm (~15 ngày) · HSD 30 ngày</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v15')">Đổi 180đ</button></div>
-        <div class="ob-item"><div class="ob-dot">💸</div><div class="is-main"><b>Cộng +15.000đ Tiền thưởng</b><span class="small muted">220 điểm · Không hết hạn</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('topup15')">Đổi 220đ</button></div>
-        <div class="ob-item"><div class="ob-dot">🏆</div><div class="is-main"><b>Voucher VIP -25.000đ (QUADIEM25)</b><span class="small muted">300 điểm · HSD 30 ngày</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v25')">Đổi 300đ</button></div>
+        <div class="ob-item"><div class="ob-dot">${icon("ticket")}</div><div class="is-main"><b>Voucher -10.000đ (QUADIEM10)</b><span class="small muted">120 điểm · HSD 30 ngày</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v10')">Đổi 120đ</button></div>
+        <div class="ob-item"><div class="ob-dot">${icon("ticket")}</div><div class="is-main"><b>Voucher -15.000đ (QUADIEM15)</b><span class="small muted">180 điểm (~15 ngày) · HSD 30 ngày</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v15')">Đổi 180đ</button></div>
+        <div class="ob-item"><div class="ob-dot">${icon("wallet")}</div><div class="is-main"><b>Cộng +15.000đ Tiền thưởng</b><span class="small muted">220 điểm · Không hết hạn</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('topup15')">Đổi 220đ</button></div>
+        <div class="ob-item"><div class="ob-dot">${icon("star")}</div><div class="is-main"><b>Voucher VIP -25.000đ (QUADIEM25)</b><span class="small muted">300 điểm · HSD 30 ngày</span></div><button class="btn btn-sm btn-primary" onclick="redeemReward('v25')">Đổi 300đ</button></div>
       </div>
     </div>
 
     <details class="card card-collapse">
-      <summary><div><h3 style="margin:0">⚡ Ước tính tiết kiệm so với xe xăng</h3><div class="sub">Chạm để tính chi phí tháng/năm theo km mỗi ngày</div></div></summary>
+      <summary><div><h3 style="margin:0">Ước tính tiết kiệm so với xe xăng</h3><div class="sub">Chạm để tính chi phí tháng/năm theo km mỗi ngày</div></div></summary>
       <div class="calc-box">
         <div class="row-between"><span class="small muted">Quãng đường/ngày</span><b id="calcKmLabel" style="color:var(--primary);font-size:17px">${state.calcKm || 25} km/ngày</b></div>
         <input type="range" min="5" max="100" step="5" value="${state.calcKm || 25}" oninput="updateCalcDom(this.value)">
@@ -2448,7 +2480,9 @@ async function enterApp() {
 window.addEventListener("resize", () => { applyLayout(); if (state.user) { renderChrome(); if (state.page === "stations") drawChart(); } });
 window.addEventListener("hashchange", () => { const h = location.hash.replace("#", ""); if (state.user && h !== state.page) go(canAccess(h) ? h : "home"); });
 window.addEventListener("DOMContentLoaded", async () => {
-  document.documentElement.dataset.theme = localStorage.getItem("ssev_theme") || "dark";
+  const theme = localStorage.getItem("ssev_theme") || "light";
+  document.documentElement.dataset.theme = theme;
+  syncThemeMeta(theme);
   if (localStorage.getItem("ssev_preview") === "1") document.body.classList.add("mobile-preview");
   applyLayout();
   if (state.token) {
