@@ -45,6 +45,7 @@ const state = {
   pendingRefresh: false, pendingRender: false, savingLoyalty: 0, refreshSeq: 0, swapBusy: false, visitedPages: new Set(),
   adminOverview: null, chargeSliderVal: null, countCache: {}, incidents: [], autoDefault: false, notices: [], feedback: [], myFeedback: null, fbRating: 0,
   guideTab: "", calcKm: 25, selectedVoucher: "", promos: [], loyalty: null,
+  safetyTab: "alerts", adminSlot: 1, batFilter: "ALL", batQuery: "", custQuery: "",
 };
 
 const IC = {
@@ -582,12 +583,12 @@ const RIDER_NAV = [
   { id: "profile", icon: "user", label: "Tài khoản", bottom: true },
 ];
 const ADMIN_NAV = [
-  { id: "home", icon: "chart", label: "Tổng quan NOC", bottom: true },
-  { id: "stations", icon: "pin", label: "Mạng lưới trạm", bottom: true },
-  { id: "battery", icon: "battery", label: "Đội pin & BMS", bottom: true },
-  { id: "safety", icon: "shield", label: "Giám sát & Sửa chữa", bottom: true },
-  { id: "customers", icon: "user", label: "Khách hàng & Doanh thu" },
-  { id: "rewards", icon: "gift", label: "Ưu đãi & Tri ân" },
+  { id: "home", icon: "chart", label: "Tổng quan", bottom: true },
+  { id: "stations", icon: "pin", label: "Trạm đổi pin", bottom: true },
+  { id: "battery", icon: "battery", label: "Quản lý pin", bottom: true },
+  { id: "safety", icon: "shield", label: "Vận hành & Cảnh báo", bottom: true },
+  { id: "customers", icon: "user", label: "Khách hàng" },
+  { id: "rewards", icon: "gift", label: "Khuyến mãi" },
   { id: "guide", icon: "book", label: "Hướng dẫn" },
   { id: "profile", icon: "lock", label: "Tài khoản", bottom: true },
 ];
@@ -598,7 +599,7 @@ function canAccess(page) {
 }
 function getPageTitle(page) {
   if (isAdmin()) {
-    return { home: "Trung tâm Vận hành (NOC)", stations: "Mạng lưới trạm", swap: "Phiên đổi pin", wallet: "Ví hệ thống", battery: "Đội pin & BMS", safety: "Giám sát & Sửa chữa", customers: "Khách hàng & Doanh thu", rewards: "Ưu đãi & Tri ân", guide: "Hướng dẫn sử dụng", profile: "Tài khoản quản trị" }[page] || "";
+    return { home: "Tổng quan quản trị", stations: "Trạm đổi pin", swap: "Phiên đổi pin", wallet: "Ví hệ thống", battery: "Quản lý pin", safety: "Vận hành & Cảnh báo", customers: "Khách hàng & Đánh giá", rewards: "Quản lý khuyến mãi", guide: "Hướng dẫn sử dụng", profile: "Tài khoản quản trị" }[page] || "";
   }
   return { home: "Trang chủ", stations: "Trạm đổi pin", swap: "Đổi pin", wallet: "Ví & Thanh toán", battery: "Pin của tôi", rewards: "Ưu đãi & Tri ân", guide: "Hướng dẫn sử dụng", profile: "Tài khoản", feedback: "Góp ý & đánh giá" }[page] || "";
 }
@@ -636,7 +637,7 @@ function renderChrome() {
   $("authScreen").classList.add("hidden"); $("shell").classList.remove("hidden");
   $("app").classList.toggle("role-admin", isAdmin());
   const bsub = document.querySelector(".brand-sub");
-  if (bsub) bsub.innerHTML = isAdmin() ? '<span class="noc-tag">NOC Admin</span>' : "Mạng lưới đổi pin";
+  if (bsub) bsub.innerHTML = isAdmin() ? '<span class="noc-tag">Quản trị</span>' : "Mạng lưới đổi pin";
   if (!canAccess(state.page)) state.page = "home";
   const nav = getNav();
   const open = state.alerts.filter((a) => a.status === "OPEN").length;
@@ -645,7 +646,7 @@ function renderChrome() {
   $("bottomNav").innerHTML = nav.filter((n) => n.bottom).map((n) => n.fab
     ? `<button onclick="go('${n.id}')"><div class="fab">${icon("qr")}</div>${n.label}</button>`
     : `<button class="${state.page === n.id ? "active" : ""}" onclick="go('${n.id}')">${icon(n.icon)}${n.label}</button>`).join("");
-  $("sideUser").innerHTML = `<div class="avatar">${esc(initials(state.user.full_name))}</div><div class="meta"><b>${esc(state.user.full_name)}</b><span>${isAdmin() ? "NOC Admin · Toàn quyền" : esc(state.user.phone || "Khách hàng")}</span></div>`;
+  $("sideUser").innerHTML = `<div class="avatar">${esc(initials(state.user.full_name))}</div><div class="meta"><b>${esc(state.user.full_name)}</b><span>${isAdmin() ? "Quản trị viên" : esc(state.user.phone || "Khách hàng")}</span></div>`;
   $("appbarAvatar").textContent = initials(state.user.full_name);
   $("pageTitle").textContent = getPageTitle(state.page);
   if ($("btnHelp")) { $("btnHelp").innerHTML = icon("help"); $("btnHelp").style.borderColor = state.page === "guide" ? "var(--primary)" : ""; $("btnHelp").style.color = state.page === "guide" ? "var(--primary)" : ""; }
@@ -674,7 +675,7 @@ function noticeComposer() {
   const stations = state.stations.map((s) => `<option value="${s.station_code}">${esc(s.station_code)}</option>`).join("");
   return `<div class="card"><div class="card-head"><div><h3>Gửi thông báo tới khách hàng</h3><div class="sub">Hiển thị ngay trên app của mọi khách đang online (và giữ lại cho đến khi bạn kết thúc)</div></div></div>
     <div class="notice-form"><input class="input" id="ntTitle" placeholder="Tiêu đề (VD: Bảo trì trạm Bách Khoa)"><input class="input" id="ntMsg" placeholder="Nội dung gửi khách hàng…">
-      <select class="select" id="ntLevel"><option value="info">ℹ️ Thông tin</option><option value="warn">⚠️ Cảnh báo</option><option value="danger">🚨 Khẩn cấp</option></select>
+      <select class="select" id="ntLevel"><option value="info">Thông tin</option><option value="warn">Cảnh báo</option><option value="danger">Khẩn cấp</option></select>
       <select class="select" id="ntStation"><option value="">Tất cả trạm</option>${stations}</select>
       <button class="btn btn-primary" onclick="sendNotice()">${icon("bell")} Gửi thông báo</button></div></div>`;
 }
@@ -852,44 +853,43 @@ function adminHomePage() {
   const recent = (ov.recent_swaps || state.swaps).slice(0, 5);
 
   return `<div class="stack">
-    <div class="hero-card"><div class="hero-row">
-      <div><span class="hero-chip" style="margin-bottom:8px;display:inline-flex">${icon("shield")} TRUNG TÂM ĐIỀU HÀNH NOC</span>
+    <div class="home-greeting">
+      <div class="hg-main">
+        <div class="hg-eyebrow"><span>Quản trị hệ thống</span><span>· ${onlineCnt}/${state.stations.length} trạm hoạt động</span></div>
         <h2>Xin chào, ${esc(u.full_name)}</h2>
-        <p>Giám sát toàn mạng lưới trạm đổi pin, điều chỉnh dòng sạc, còi báo &amp; xử lý sự cố theo thời gian thực.</p></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <span class="hero-chip">${onlineCnt}/${state.stations.length} trạm Online</span>
-        <span class="hero-chip">${openAlerts.length} cảnh báo mở</span>
-      </div></div></div>
-    ${openAlerts.length ? `<div class="banner" style="background:var(--danger-soft);border-color:var(--danger)" onclick="go('safety')"><div class="bn-ic" style="background:var(--danger);color:#fff">${icon("alert")}</div>
-      <div><b>Có ${openAlerts.length} cảnh báo chưa xử lý${faultSlots ? ` (${faultSlots} ngăn cần kiểm tra)` : ""}</b><span>Chạm để vào Giám sát &amp; Sửa chữa ngay</span></div></div>` : ""}
-    <div class="kpis">
-      <div class="kpi"><span>Tổng doanh thu</span><b style="color:var(--primary)">${cnt("rev", ov.total_revenue_vnd || 0, { vnd: true })}</b></div>
-      <div class="kpi"><span>Lượt đổi hoàn tất</span><b>${cnt("swaps", ov.completed_swaps || 0)}</b></div>
-      <div class="kpi"><span>Tổng điện năng cấp</span><b>${cnt("kwh", ov.total_kwh || 0, { dec: 2, suffix: " kWh" })}</b></div>
-      <div class="kpi"><span>Khách hàng đăng ký</span><b>${cnt("riders", riders.length)}</b></div>
+      </div>
+      <div class="hg-side">
+        ${openAlerts.length
+          ? `<button class="btn btn-danger btn-sm" onclick="state.safetyTab='alerts';go('safety')">${icon("alert")} ${openAlerts.length} cảnh báo mở</button>`
+          : `<span class="badge b-green">${icon("check")} Hệ thống ổn định</span>`}
+        <button class="btn btn-primary" onclick="state.safetyTab='control';go('safety')">${icon("shield")} Điều khiển trạm</button>
+      </div>
     </div>
-    ${adminAnalytics(ov)}
-    <div class="quick-actions">
-      <div class="qa" onclick="go('safety')"><div class="qa-ic b-red">${icon("shield")}</div>Sửa chữa &amp; Còi</div>
-      <div class="qa" onclick="go('stations')"><div class="qa-ic b-blue">${icon("pin")}</div>Sơ đồ 6 ngăn</div>
-      <div class="qa" onclick="go('battery')"><div class="qa-ic b-violet">${icon("battery")}</div>Đội pin BMS</div>
-      <div class="qa" onclick="go('customers')"><div class="qa-ic b-green">${icon("user")}</div>Khách &amp; Doanh thu</div>
+    ${openAlerts.length ? `<div class="banner" style="background:var(--danger-soft);border-color:var(--danger)" onclick="state.safetyTab='alerts';go('safety')"><div class="bn-ic" style="background:var(--danger);color:#fff">${icon("alert")}</div>
+      <div><b>Có ${openAlerts.length} cảnh báo cần xử lý${faultSlots ? ` (${faultSlots} ngăn lỗi)` : ""}</b><span>Nhấn để mở danh sách cảnh báo</span></div></div>` : ""}
+    <div class="kpis">
+      <div class="kpi"><span>Doanh thu</span><b style="color:var(--primary)">${cnt("rev", ov.total_revenue_vnd || 0, { vnd: true })}</b></div>
+      <div class="kpi"><span>Lượt đổi pin</span><b>${cnt("swaps", ov.completed_swaps || 0)}</b></div>
+      <div class="kpi"><span>Điện năng cấp</span><b>${cnt("kwh", ov.total_kwh || 0, { dec: 2, suffix: " kWh" })}</b></div>
+      <div class="kpi"><span>Khách hàng</span><b>${cnt("riders", riders.length)}</b></div>
     </div>
     <div class="grid-2">
-      <div class="card"><div class="card-head"><h3>Tình trạng các trạm</h3><button class="link-btn" onclick="go('safety')">Điều khiển nhanh</button></div>
+      <div class="card"><div class="card-head"><h3>Tình trạng các trạm</h3><button class="link-btn" onclick="state.safetyTab='control';go('safety')">Điều khiển tủ</button></div>
         <div class="stack" style="gap:10px">${state.stations.map((s) => {
           const faults = s.slots.filter((x) => x.status === "FAULT" || x.status === "QUARANTINE").length;
-          return `<div class="station-item" onclick="state.adminStation='${s.station_code}';go('safety')">
+          return `<div class="station-item" onclick="state.adminStation='${s.station_code}';state.safetyTab='control';go('safety')">
             <div class="st-ic">${icon("cpu")}</div>
             <div class="st-main"><div class="st-name">${esc(s.station_code)} — ${esc(s.name)}</div>
-              <div class="st-meta">${badge(s.status)}<span class="badge b-blue">Dòng sạc ${Number(s.max_charge_current_a || 14).toFixed(1)}A</span>
-              <span class="badge ${s.buzzer_on ? "b-red" : "b-gray"}">Còi: ${s.buzzer_on ? "KÊU" : "Tắt"}</span>
+              <div class="st-meta">${badge(s.status)}<span class="badge b-blue">${Number(s.max_charge_current_a || 14).toFixed(1)}A</span>
+              <span class="badge ${s.buzzer_on ? "b-red" : "b-gray"}">Còi: ${s.buzzer_on ? "Kêu" : "Tắt"}</span>
               ${faults ? `<span class="badge b-warn">${faults} ngăn lỗi</span>` : ""}</div><div class="strip">${s.slots.map((x) => `<i class="${x.status}" title="Ngăn #${x.slot_number}: ${esc(VN[x.status] || x.status)}"></i>`).join("")}</div></div>
             <div class="st-dist"><b>${s.cabinet_temp_c.toFixed(1)}°C</b>${s.smoke_ppm.toFixed(0)} ppm</div></div>`;
         }).join("")}</div></div>
-      <div class="card"><div class="card-head"><h3>Giao dịch đổi pin mới nhất</h3><button class="link-btn" onclick="go('customers')">Xem tất cả</button></div>
+      <div class="card"><div class="card-head"><h3>Giao dịch đổi pin mới nhất</h3><button class="link-btn" onclick="go('customers')">Xem khách hàng</button></div>
         ${recent.length ? `<div class="list">${recent.map(swapRow).join("")}</div>` : `<div class="empty">${icon("swap", "ic")}<br>Chưa có phiên đổi pin nào trên hệ thống</div>`}</div>
-    </div></div>`;
+    </div>
+    ${adminAnalytics(ov)}
+  </div>`;
 }
 /* ---------- Biểu đồ & hiệu ứng số (Admin NOC + dùng chung) ---------- */
 function cnt(key, value, { dec = 0, vnd = false, suffix = "" } = {}) {
@@ -1218,9 +1218,9 @@ PAGES.wallet = () => {
   return `<div class="stack">
     <div class="dual-wallets">
       <div class="wallet-card"><div><div class="w-label">Tiền ví</div><div class="w-balance">${cnt("wal", walBal, { vnd: true })}</div></div>
-        <div class="w-row"><span class="small">${esc(state.user.full_name)}</span><span class="badge" style="background:rgba(255,255,255,.22);color:#fff">Nạp / Rút ngân hàng</span></div></div>
+        <div class="w-row"><span class="small">${esc(state.user.full_name)}</span></div></div>
       <div class="bonus-card"><div><div class="w-label">Tiền thưởng</div><div class="w-balance">${cnt("bon", bonusBal, { vnd: true })}</div></div>
-        <div class="w-row"><span class="small">Chỉ trừ khi đổi pin</span><span class="badge" style="background:rgba(255,255,255,.22);color:#fff">Không hết hạn</span></div></div>
+        <div class="w-row"><span class="small">${esc(state.user.vehicle_plate || "SmartSwapEV")}</span></div></div>
     </div>
     <div class="grid-2"><div class="stack">
       <div class="card"><div class="card-head"><h3>Nạp Tiền ví</h3></div>
@@ -1310,15 +1310,43 @@ PAGES.battery = () => {
 
   const list = state.batteries, ok = list.filter((b) => b.bms_status === "OK").length, bad = list.length - ok;
   const avgSoh = list.length ? list.reduce((a, b) => a + b.soh, 0) / list.length : 0, charging = list.filter((b) => b.current_a > 1).length;
+  const filtered = filterBatteries();
   return `<div class="stack"><div class="kpis"><div class="kpi"><span>Tổng số pin</span><b>${list.length}</b></div><div class="kpi"><span>Đạt chuẩn BMS</span><b style="color:var(--primary)">${ok}</b></div>
     <div class="kpi"><span>Cần sửa chữa</span><b style="color:${bad ? "var(--danger)" : "inherit"}">${bad}</b></div><div class="kpi"><span>SoH TB · đang sạc</span><b>${avgSoh.toFixed(0)}% · ${charging}</b></div></div>
-    <div class="card"><div class="card-head"><h3>Toàn bộ đội pin &amp; Truy vết người dùng</h3><span class="sub">Admin NOC</span></div><div class="table-wrap"><table><thead><tr><th>Mã pin</th><th>SoC</th><th>SoH</th><th>Điện áp / Nhiệt</th><th>Vị trí</th><th>Người dùng gần nhất</th><th>BMS</th><th>Thao tác</th></tr></thead><tbody>
-    ${list.map((b) => `<tr><td><b>${esc(b.battery_uid)}</b></td><td><span class="mini-bar"><i style="width:${b.soc}%"></i></span>${b.soc.toFixed(0)}%</td><td>${b.soh.toFixed(0)}%</td><td>${b.voltage_v.toFixed(1)}V · ${b.temp_c.toFixed(1)}°C</td>
-      <td>${b.holder_type === "SLOT" ? `${esc(b.station_code || "")} #${b.slot_number || ""}` : b.holder_type === "USER" ? "Xe: " + esc(b.holder_full_name || b.holder_username) : "Kho dự phòng"}</td>
-      <td>${b.last_user_full_name ? `<b>${esc(b.last_user_full_name)}</b><br><span class="small muted">${esc(b.last_user_phone || b.last_user_username || "")}</span>` : '<span class="muted small">—</span>'}</td>
-      <td>${badge(b.bms_status)}</td>
-      <td style="white-space:nowrap"><button class="btn btn-sm btn-ghost" onclick="showBatteryHistory('${esc(b.battery_uid)}')">Lịch sử</button>${b.holder_type === "SLOT" && b.bms_status !== "OK" ? ` <button class="btn btn-sm btn-primary" onclick="repairSlot('${esc(b.station_code)}', ${b.slot_number})">Sửa</button>` : ""}</td></tr>`).join("")}</tbody></table></div></div></div>`;
+    <div class="card"><div class="card-head"><div><h3>Danh sách pin &amp; Truy vết</h3><div class="sub" id="batCount">Hiển thị ${filtered.length}/${list.length} pin</div></div>
+      <div class="table-toolbar">
+        <div class="filter-chips">${[["ALL", "Tất cả"], ["USER", "Trên xe"], ["SLOT", "Trong tủ"], ["FAULT", "Lỗi BMS"]].map(([k, l]) => `<span class="chip ${state.batFilter === k ? "active" : ""}" onclick="setBatFilter('${k}')">${l}</span>`).join("")}</div>
+        <input class="input search-input" id="batSearch" placeholder="Tìm mã pin, khách hàng, trạm…" value="${esc(state.batQuery)}" oninput="onBatSearch(this.value)">
+      </div></div>
+      <div class="table-wrap"><table><thead><tr><th>Mã pin</th><th>SoC</th><th>SoH</th><th>Điện áp / Nhiệt</th><th>Vị trí</th><th>Người dùng gần nhất</th><th>BMS</th><th>Thao tác</th></tr></thead><tbody id="batTbody">
+      ${batteryTableRows(filtered)}</tbody></table></div></div></div>`;
 };
+function filterBatteries() {
+  const q = (state.batQuery || "").trim().toLowerCase(), f = state.batFilter || "ALL";
+  return (state.batteries || []).filter((b) => {
+    if (f === "USER" && b.holder_type !== "USER") return false;
+    if (f === "SLOT" && b.holder_type !== "SLOT") return false;
+    if (f === "FAULT" && b.bms_status === "OK") return false;
+    if (!q) return true;
+    const hay = [b.battery_uid, b.station_code, b.holder_full_name, b.holder_username, b.last_user_full_name, b.last_user_phone, b.last_user_username].join(" ").toLowerCase();
+    return hay.includes(q);
+  });
+}
+function batteryTableRows(rows) {
+  if (!rows.length) return `<tr><td colspan="8" style="text-align:center;padding:24px" class="muted">Không có pin phù hợp bộ lọc</td></tr>`;
+  return rows.map((b) => `<tr><td><b>${esc(b.battery_uid)}</b></td><td><span class="mini-bar"><i style="width:${b.soc}%"></i></span>${b.soc.toFixed(0)}%</td><td>${b.soh.toFixed(0)}%</td><td>${b.voltage_v.toFixed(1)}V · ${b.temp_c.toFixed(1)}°C</td>
+    <td>${b.holder_type === "SLOT" ? `${esc(b.station_code || "")} #${b.slot_number || ""}` : b.holder_type === "USER" ? "Xe: " + esc(b.holder_full_name || b.holder_username) : "Kho dự phòng"}</td>
+    <td>${b.last_user_full_name ? `<b>${esc(b.last_user_full_name)}</b><br><span class="small muted">${esc(b.last_user_phone || b.last_user_username || "")}</span>` : '<span class="muted small">—</span>'}</td>
+    <td>${badge(b.bms_status)}</td>
+    <td style="white-space:nowrap"><button class="btn btn-sm btn-ghost" onclick="showBatteryHistory('${esc(b.battery_uid)}')">Lịch sử</button>${b.holder_type === "SLOT" && b.bms_status !== "OK" ? ` <button class="btn btn-sm btn-primary" onclick="repairSlot('${esc(b.station_code)}', ${b.slot_number})">Sửa</button>` : ""}</td></tr>`).join("");
+}
+function setBatFilter(f) { state.batFilter = f; renderPage(); }
+function onBatSearch(val) {
+  state.batQuery = val;
+  const rows = filterBatteries();
+  if ($("batTbody")) $("batTbody").innerHTML = batteryTableRows(rows);
+  if ($("batCount")) $("batCount").textContent = `Hiển thị ${rows.length}/${(state.batteries || []).length} pin`;
+}
 async function registerMyBattery(ev) {
   ev.preventDefault();
   try {
@@ -1342,22 +1370,193 @@ async function showBatteryHistory(uid) {
   } catch (e) { toast(e.message, "error"); }
 }
 
-/* ---------------------------- GIÁM SÁT & SỬA CHỮA (ADMIN) ---------------------------- */
+/* ---------------------------- VẬN HÀNH & CẢNH BÁO (ADMIN) ---------------------------- */
+function setSafetyTab(tab) { state.safetyTab = tab; renderPage(); }
+function selectAdminSlot(n) {
+  state.adminSlot = n;
+  if ($("adSlot")) $("adSlot").value = n;
+  document.querySelectorAll(".sp-tile").forEach((el) => el.classList.toggle("active", +el.dataset.slot === n));
+  document.querySelectorAll("[data-slot-num]").forEach((el) => { el.textContent = "#" + n; });
+}
+const AUDIT_KEY_VN = {
+  station_code: "Trạm", slot_number: "Ngăn", fee_vnd: "Phí", base_fee_vnd: "Phí gốc", discount_vnd: "Giảm",
+  amount_vnd: "Số tiền", balance_kind: "Loại ví", bank_name: "Ngân hàng", reason: "Lý do",
+  returned_battery_uid: "Pin trả", dispensed_battery_uid: "Pin lấy", battery_uid: "Mã pin",
+  auth_method: "Xác thực", voucher_code: "Mã ưu đãi", action: "Lệnh", current_a: "Dòng sạc",
+  scenario: "Kịch bản", status: "Trạng thái", rating: "Đánh giá", title: "Tiêu đề",
+};
+function formatAuditDetail(detail) {
+  if (!detail || typeof detail !== "object") return "—";
+  const parts = Object.entries(detail).filter(([, v]) => v !== null && v !== undefined && v !== "").slice(0, 4).map(([k, v]) => {
+    const label = AUDIT_KEY_VN[k] || k;
+    const val = k.endsWith("_vnd") ? fmtVnd(v) : k === "rating" ? `${v}★` : k === "current_a" ? `${v}A` : k === "slot_number" ? `#${v}` : String(v);
+    return `${label}: <b>${esc(val)}</b>`;
+  });
+  return parts.length ? parts.join(" · ") : "—";
+}
+function sensorCard({ label, ic, value, unit, min, max, warn, crit, dir, dec = 1 }) {
+  const lvl = lvlOf(value, warn, crit, dir);
+  const pct = Math.max(4, Math.min(100, ((value - min) / Math.max(1, max - min)) * 100));
+  const barCol = lvl === 2 ? "var(--danger)" : lvl === 1 ? "var(--warn)" : "var(--primary)";
+  const threshTxt = dir === "high" ? `Cảnh báo ≥ ${warn}${unit} · Nguy hiểm ≥ ${crit}${unit}` : `Cảnh báo ≤ ${warn}${unit} · Nguy hiểm ≤ ${crit}${unit}`;
+  return `<div class="sensor-item lvl${lvl}">
+    <div class="row-between"><span class="si-lbl">${icon(ic, "ic-xs")} ${label}</span><span class="badge ${LVL_CLS[lvl]}">${LVL_NAME[lvl]}</span></div>
+    <div class="si-val">${Number(value).toFixed(dec)}<small>${unit}</small></div>
+    <div class="sensor-bar"><i style="width:${pct}%;background:${barCol}"></i></div>
+    <div class="small muted">${threshTxt}</div>
+  </div>`;
+}
 PAGES.safety = () => {
   if (!isAdmin()) return `<div class="empty">Khu vực chỉ dành cho tài khoản quản trị.</div>`;
+  const st = stationOf(curCode()) || state.stations[0];
+  if (!st) return `<div class="empty">Đang tải dữ liệu trạm…</div>`;
+  if (!state.adminStation) state.adminStation = st.station_code;
+
+  const m = stationMetrics(st), r = m.rule;
+  const tw = r.max_temp_warn || 48, tc = r.max_temp_crit || 60, hotT = m.hot ? m.hot.slot_temp_c : m.cab;
+  const sensors = [
+    { label: "Nhiệt độ tủ", ic: "thermo", value: m.cab, unit: "°C", min: 15, max: Math.max(80, tc + 15), warn: tw, crit: tc, dir: "high" },
+    { label: `Ngăn nóng nhất${m.hot ? " (#" + m.hot.slot_number + ")" : ""}`, ic: "thermo", value: hotT, unit: "°C", min: 15, max: Math.max(80, tc + 15), warn: tw, crit: tc, dir: "high" },
+    { label: "Khói MQ-2", ic: "smoke", value: m.smoke, unit: " ppm", min: 0, max: Math.max(600, (r.max_smoke_crit || 380) + 150), warn: r.max_smoke_warn || 200, crit: r.max_smoke_crit || 380, dir: "high", dec: 0 },
+    { label: `Lệch áp cell${m.wide ? " (#" + m.wide.slot_number + ")" : ""}`, ic: "cpu", value: m.wide ? m.wide.cell_delta_mv : 0, unit: " mV", min: 0, max: (r.max_cell_delta_mv || 120) * 1.8, warn: Math.round((r.max_cell_delta_mv || 120) * 0.6), crit: r.max_cell_delta_mv || 120, dir: "high", dec: 0 },
+    { label: `SoH thấp nhất${m.lowSoh ? " (#" + m.lowSoh.slot_number + ")" : ""}`, ic: "battery", value: m.lowSoh ? m.lowSoh.soh : 100, unit: "%", min: 50, max: 100, warn: (r.min_soh_healthy || 75) + 8, crit: r.min_soh_healthy || 75, dir: "low", dec: 0 },
+    { label: "Dòng sạc cài đặt", ic: "bolt", value: m.curA, unit: " A", min: 0, max: 30, warn: 16, crit: 22, dir: "high", dec: 1 },
+  ];
+  const lv = sensors.map((s) => lvlOf(s.value, s.warn, s.crit, s.dir));
+  const overall = Math.max(0, ...lv, st.status === "EMERGENCY" ? 2 : 0);
+  const recs = buildRecs(m); window.__recs = recs;
+
+  const open = state.alerts.filter((a) => a.status === "OPEN").length;
+  const tab = state.safetyTab || "alerts";
   const f = state.alertFilter, alerts = state.alerts.filter((a) => f === "ALL" || a.status === f);
-  const open = state.alerts.filter((a) => a.status === "OPEN").length, crit = state.alerts.filter((a) => a.severity === "CRITICAL" && a.status !== "RESOLVED").length;
-  const emergency = state.stations.filter((s) => s.status === "EMERGENCY").length, maint = state.stations.filter((s) => s.status === "MAINTENANCE" || s.status === "OFFLINE").length;
   const alertsHtml = alerts.length ? alerts.map((a) => `<div class="alert-item ${a.severity} ${a.status}"><div class="al-main"><div class="row-between"><div style="display:flex;gap:6px">${badge(a.severity)}${badge(a.status)}</div><span class="small muted">${fmtTime(a.created_at)}</span></div>
-    <div class="al-msg">${esc(a.message)}</div><div class="small muted">${esc(a.station_code)}${a.slot_number ? " · Ngăn #" + a.slot_number : ""}${a.battery_uid ? " · Pin " + esc(a.battery_uid) : ""}${a.last_user_full_name ? ` · Khách gần nhất: ${esc(a.last_user_full_name)} (${esc(a.last_user_phone || "")})` : ""} · ${esc(a.alert_type)}</div></div>
+    <div class="al-msg">${esc(a.message)}</div><div class="small muted">${esc(a.station_code)}${a.slot_number ? " · Ngăn #" + a.slot_number : ""}${a.battery_uid ? " · Pin " + esc(a.battery_uid) : ""}${a.last_user_full_name ? ` · Khách gần nhất: ${esc(a.last_user_full_name)} (${esc(a.last_user_phone || "")})` : ""}</div></div>
     <div class="al-actions">${a.status === "OPEN" ? `<button class="btn btn-sm btn-warn" onclick="alertAct(${a.id},'ack')">Xác nhận</button>` : ""}
     ${a.status !== "RESOLVED" && a.slot_number ? `<button class="btn btn-sm btn-soft" onclick="repairSlot('${esc(a.station_code)}', ${a.slot_number})">Sửa ngăn #${a.slot_number}</button>` : ""}
-    ${a.status !== "RESOLVED" ? `<button class="btn btn-sm btn-primary" onclick="alertAct(${a.id},'resolve')">Đã xử lý</button>` : ""}</div></div>`).join("") : `<div class="empty">${icon("shield", "ic")}<br>Không có cảnh báo nào trong mục này</div>`;
-  return `<div class="stack"><div class="kpis"><div class="kpi"><span>Cảnh báo chưa xử lý</span><b style="color:${open ? "var(--danger)" : "var(--primary)"}">${open}</b></div><div class="kpi"><span>Nghiêm trọng</span><b>${crit}</b></div><div class="kpi"><span>Trạm khẩn cấp</span><b>${emergency}</b></div><div class="kpi"><span>Bảo trì / Mất kết nối</span><b>${maint}</b></div></div>
-    ${safetyConsole()}
-    ${adminSection()}
-    <div class="card"><div class="card-head"><h3>Trung tâm cảnh báo &amp; Xử lý sự cố</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><div class="filter-chips">${[["OPEN", "Mới"], ["ACKNOWLEDGED", "Đã xác nhận"], ["RESOLVED", "Đã xử lý"], ["ALL", "Tất cả"]].map(([k, l]) => `<span class="chip ${f === k ? "active" : ""}" onclick="state.alertFilter='${k}';renderPage()">${l}</span>`).join("")}</div>
-      <button class="btn btn-sm btn-ghost" onclick="state.alarmSound=!state.alarmSound;renderPage()">${icon("bell")} ${state.alarmSound ? "Còi web: Bật" : "Còi web: Tắt"}</button></div></div>${alertsHtml}</div></div>`;
+    ${a.status !== "RESOLVED" ? `<button class="btn btn-sm btn-primary" onclick="alertAct(${a.id},'resolve')">Đã xử lý</button>` : ""}</div></div>`).join("") : `<div class="empty">${icon("shield", "ic")}<br>Không có cảnh báo nào</div>`;
+
+  const selSlot = Math.max(1, Math.min(6, state.adminSlot || 1));
+  const curA = state.chargeSliderVal != null ? state.chargeSliderVal : Number(st.max_charge_current_a || 14.0);
+  const isMaint = st.status === "MAINTENANCE", buzzerOn = !!st.buzzer_on, fanOn = !!st.fan_on;
+  const field = (id, label, val, step) => `<label class="field"><span>${label}</span><input class="input" id="${id}" type="number" step="${step}" value="${val ?? ""}"></label>`;
+
+  let bodyHtml = "";
+  if (tab === "alerts") {
+    bodyHtml = `<div class="stack">
+      <div class="card"><div class="card-head"><div><h3>Cảnh báo hệ thống</h3><div class="sub">${open} cảnh báo đang chờ xử lý</div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><div class="filter-chips">${[["OPEN", "Mới"], ["ACKNOWLEDGED", "Đã xác nhận"], ["RESOLVED", "Đã xử lý"], ["ALL", "Tất cả"]].map(([k, l]) => `<span class="chip ${f === k ? "active" : ""}" onclick="state.alertFilter='${k}';renderPage()">${l}</span>`).join("")}</div>
+          <button class="btn btn-sm btn-ghost" onclick="state.alarmSound=!state.alarmSound;renderPage()">${icon("bell")} ${state.alarmSound ? "Còi web: Bật" : "Còi web: Tắt"}</button></div></div>${alertsHtml}</div>
+      ${incidentPanel()}
+      ${noticeComposer()}
+    </div>`;
+  } else if (tab === "control") {
+    bodyHtml = `<input type="hidden" id="adStation" value="${esc(st.station_code)}"><input type="hidden" id="adSlot" value="${selSlot}">
+      <div class="grid-2">
+        <div class="card"><div class="card-head"><div><h3>Điều khiển ${esc(st.station_code)}</h3><div class="sub">Chọn ngăn bên dưới rồi bấm lệnh thao tác</div></div>${badge(st.status)}</div>
+          <div class="actuator-strip">
+            <span class="badge b-blue">Dòng sạc: <b>${Number(st.max_charge_current_a || 14).toFixed(1)}A</b></span>
+            <span class="badge ${buzzerOn ? "b-red" : "b-gray"}">Còi tủ: ${buzzerOn ? "Đang kêu" : "Tắt"}</span>
+            <span class="badge ${fanOn ? "b-blue" : "b-gray"}">Quạt: ${fanOn ? "Bật" : "Tắt"}</span>
+            <span class="badge ${st.fire_suppression_on ? "b-red" : "b-gray"}">Dập cháy: ${st.fire_suppression_on ? "Đang xả" : "Sẵn sàng"}</span>
+          </div>
+          <div class="ctl-group"><div class="ctl-group-title">1. Chọn ngăn tủ thao tác</div>
+            <div class="slot-picker">${st.slots.map((s) => `<button type="button" class="sp-tile ${s.status} ${s.slot_number === selSlot ? "active" : ""}" data-slot="${s.slot_number}" onclick="selectAdminSlot(${s.slot_number})">
+              <div class="row-between"><b>#${s.slot_number}</b>${badge(s.status)}</div>
+              <div class="sp-meta">${s.battery_uid ? `${Number(s.soc || 0).toFixed(0)}% · ${Number(s.slot_temp_c || 0).toFixed(1)}°C` : "Ngăn trống"}</div>
+            </button>`).join("")}</div>
+          </div>
+          <div class="ctl-group"><div class="ctl-group-title">2. Thao tác Ngăn <span data-slot-num>#${selSlot}</span></div>
+            <div class="ctl-grid">
+              <button class="btn btn-ghost" onclick="adminCtl('UNLOCK_SLOT')">Mở khóa</button>
+              <button class="btn btn-ghost" onclick="adminCtl('LOCK_SLOT')">Đóng khóa</button>
+              <button class="btn btn-soft" onclick="adminCtl('SET_CHARGER',{charger_on:true})">Bật sạc</button>
+              <button class="btn btn-warn" onclick="adminCtl('SET_CHARGER',{charger_on:false})">Ngắt sạc</button>
+              <button class="btn btn-primary" onclick="adminCtl('REPAIR_SLOT')">${icon("check")} Sửa &amp; khôi phục</button>
+              <button class="btn btn-ghost" onclick="adminCtl('QUARANTINE_SLOT')">Cách ly ngăn</button>
+            </div>
+          </div>
+          <div class="ctl-group"><div class="ctl-group-title">3. Dòng sạc toàn tủ</div>
+            <div class="slider-box" style="margin-bottom:0">
+              <div class="row-between"><span class="small muted">Giới hạn dòng sạc (2–25A)</span><b id="curAmpLabel" style="color:var(--primary);font-family:var(--mono);font-size:15px">${curA.toFixed(1)} A</b></div>
+              <input type="range" id="chargeRange" min="2" max="25" step="0.5" value="${curA}" oninput="state.chargeSliderVal=parseFloat(this.value);$('curAmpLabel').textContent=state.chargeSliderVal.toFixed(1)+' A'">
+              <div class="row-between" style="flex-wrap:wrap;gap:8px">
+                <div class="preset-row">${[[5, "5A Chậm"], [10, "10A Chuẩn"], [14, "14A Mặc định"], [20, "20A Nhanh"]].map(([v, l]) => `<button type="button" class="preset-btn ${Math.abs(curA - v) < 0.1 ? "active" : ""}" onclick="setAmpPreset(${v})">${l}</button>`).join("")}</div>
+                <button class="btn btn-sm btn-primary" onclick="applyChargeCurrent()">Áp dụng</button>
+              </div>
+            </div>
+          </div>
+          <div class="ctl-danger-zone"><div class="ctl-group-title">4. Điều khiển toàn trạm &amp; Khẩn cấp</div>
+            <div class="ctl-grid">
+              <button class="btn ${buzzerOn ? "btn-ghost" : "btn-warn"}" onclick="adminCtl('SET_BUZZER',{buzzer_on:${!buzzerOn}})">${icon("bell")} ${buzzerOn ? "Tắt còi tủ" : "Bật còi tủ"}</button>
+              <button class="btn btn-ghost" onclick="adminCtl('SET_FAN',{fan_on:${!fanOn}})">${icon("fan")} ${fanOn ? "Tắt quạt" : "Bật quạt"}</button>
+              <button class="btn ${isMaint ? "btn-soft" : "btn-warn"}" onclick="adminCtl('SET_MAINTENANCE',{active:${!isMaint}})">${isMaint ? "Mở lại trạm" : "Bảo trì trạm"}</button>
+              <button class="btn btn-danger" onclick="adminConfirm('TRIGGER_FIRE_SUPPRESSION',{active:true})">Xả dập cháy</button>
+              <button class="btn btn-primary" style="grid-column:1/-1" onclick="adminCtl('RESET_ALARM')">Reset báo động &amp; Khôi phục toàn trạm</button>
+            </div>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="card"><div class="card-head"><h3>Thông số cảm biến — ${esc(st.station_code)}</h3><span class="sub">Đang sạc ${m.charging}/6 ngăn · Đề xuất ${recCurrent(m)}A</span></div>
+            <div class="sensor-grid">${sensors.map(sensorCard).join("")}</div>
+          </div>
+          <div class="card"><div class="card-head"><h3>Đề xuất xử lý</h3><span class="sub">${recs.length} đề xuất</span></div>
+            ${recs.length ? recs.map((x, i) => `<div class="rec-card S${x.sev}"><div class="rc-head"><span class="rc-ic">${icon(x.ic)}</span><b>${x.title}</b></div><p>${x.why}</p>
+              <div class="rc-actions"><button class="btn btn-sm ${x.auto.cls}" onclick="recAct(${i},'auto')">${icon("bolt")} ${x.auto.label}</button></div>
+              ${x.fallback.length ? `<div class="rc-fb"><span>Hoặc thao tác khác:</span>${x.fallback.map((f2, j) => `<button class="btn btn-sm ${f2.cls}" onclick="recAct(${i},${j})">${f2.label}</button>`).join("")}</div>` : ""}</div>`).join("")
+              : `<div class="empty" style="padding:18px 12px">${icon("shield", "ic")}<br>Các chỉ số ổn định, chưa cần can thiệp</div>`}
+            <div class="rec-tools"><button class="btn btn-sm btn-ghost" onclick="cutAll()">${icon("bolt")} Ngắt sạc toàn tủ</button><button class="btn btn-sm btn-ghost" onclick="sx('SET_BUZZER',1,{buzzer_on:false},'Đã tắt còi')">${icon("bell")} Tắt còi</button></div>
+          </div>
+        </div>
+      </div>`;
+  } else if (tab === "scenarios") {
+    bodyHtml = `<div class="stack">
+      <div class="card"><div class="card-head"><div><h3>Mô phỏng phần cứng (Kiểm thử / Demo)</h3><div class="sub">Áp dụng trên trạm <b>${esc(st.station_code)}</b> để kiểm tra phản ứng cảnh báo</div></div>
+        <div class="demo-sim"><button class="btn btn-sm btn-danger" onclick="demoSim('thermal_runaway')">${icon("siren")} Cháy pin</button><button class="btn btn-sm btn-warn" onclick="demoSim('bms_fault')">${icon("alert")} Lệch cell</button><button class="btn btn-sm btn-ghost" onclick="demoSim('wifi_loss')">Mất mạng</button><button class="btn btn-sm btn-soft" onclick="demoSim('normal')">${icon("check")} Về bình thường</button></div></div>
+      </div>
+      <div class="card"><div class="card-head"><div><h3>Quy trình xử lý sự cố chuẩn</h3><div class="sub">Chọn kịch bản để hệ thống tự động thực hiện hoặc xem từng bước hướng dẫn</div></div></div>
+        <div class="scn-grid">${SAFETY_SCENARIOS.map((sc) => `<div class="scn-card L${sc.lvl} ${sc.id === "runaway" ? "worst" : ""}">
+          <div class="scn-head"><span class="rc-ic">${icon(sc.ic)}</span><div><b>${sc.title}</b><div class="small muted">${sc.sign}</div></div><span class="badge ${sc.id === "runaway" ? "b-red" : sc.lvl === 2 ? "b-warn" : "b-blue"}">${sc.tag}</span></div>
+          <div class="scn-risk">${sc.risk}</div>
+          <div class="auto-box"><div class="ab-title">${icon("bolt")} Tự động thực hiện:</div><ul>${(PB_AUTO[sc.id] || []).map((s) => `<li>${s}</li>`).join("")}</ul>
+            <button class="btn btn-block ${sc.lvl === 2 ? "btn-danger" : "btn-primary"}" onclick="activatePlaybook('${sc.id}')">${icon("siren")} Kích hoạt quy trình</button></div>
+          <details class="inc-log"><summary>Xem ${sc.steps.length} bước &amp; nút thao tác lẻ</summary>
+            <ol style="margin:8px 0">${sc.steps.map((s) => `<li>${s}</li>`).join("")}</ol>
+            <div class="rc-actions">${sc.acts.map((a, i) => `<button class="btn btn-sm ${a[2] || "btn-ghost"}" onclick="scnAct('${sc.id}',${i})">${a[0]}</button>`).join("")}</div>
+          </details>
+        </div>`).join("")}</div>
+      </div>
+    </div>`;
+  } else {
+    bodyHtml = `<div class="stack">
+      <div class="card"><div class="card-head"><div><h3>Ngưỡng an toàn &amp; Đơn giá — ${esc(st.station_code)}</h3><div class="sub">Thay đổi áp dụng ngay cho cảm biến và tính tiền đổi pin</div></div></div>
+        <form onsubmit="saveRules(event)"><div class="rules-grid">
+          ${field("rTW", "Nhiệt cảnh báo (°C)", r.max_temp_warn, 0.5)}${field("rTC", "Nhiệt khẩn cấp (°C)", r.max_temp_crit, 0.5)}${field("rSW", "Khói cảnh báo (ppm)", r.max_smoke_warn, 5)}${field("rSC", "Khói khẩn cấp (ppm)", r.max_smoke_crit, 5)}
+          ${field("rSoh", "SoH tối thiểu (%)", r.min_soh_healthy, 1)}${field("rDv", "Lệch cell tối đa (mV)", r.max_cell_delta_mv, 5)}${field("rFee", "Phí mở tủ (VND)", r.swap_base_fee_vnd, 500)}${field("rKwh", "Giá điện (VND/kWh)", r.price_per_kwh_vnd, 500)}</div>
+          <button class="btn btn-primary" style="margin-top:4px">Lưu cấu hình</button></form>
+      </div>
+      <div class="card"><div class="card-head"><h3>Nhật ký hoạt động</h3><span class="sub">${state.auditLogs.length} bản ghi gần nhất</span></div>
+        <div class="table-wrap"><table class="compact"><thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead><tbody>
+        ${state.auditLogs.map((l) => `<tr><td>${fmtTime(l.created_at)}</td><td><b>${esc(l.actor_username)}</b></td><td><span class="badge b-gray">${esc(l.action)}</span></td><td>${esc(l.target_type)}:${esc(l.target_id)}</td><td style="white-space:normal;max-width:360px">${formatAuditDetail(l.detail)}</td></tr>`).join("")}
+        </tbody></table></div>
+      </div>
+    </div>`;
+  }
+
+  return `<div class="stack">
+    <div class="admin-station-bar">
+      <div class="asb-left">${state.stations.map((s) => `<button type="button" class="stn-pill ${s.station_code === st.station_code ? "active" : ""}" onclick="pickStation('${s.station_code}')">
+        <b>${esc(s.station_code)}</b><span>${s.cabinet_temp_c.toFixed(1)}°C</span>${badge(s.status)}</button>`).join("")}</div>
+      <div class="asb-right"><span class="badge ${LVL_CLS[overall]}">${LVL_NAME[overall]}</span>
+        ${overall > 0 ? `<button class="btn btn-sm btn-primary" onclick="applyAllRecs()">${icon("bolt")} Áp dụng đề xuất</button>` : ""}</div>
+    </div>
+    <div class="admin-tabs">
+      <button class="admin-tab ${tab === "alerts" ? "active" : ""}" onclick="setSafetyTab('alerts')">${icon("bell")} Cảnh báo &amp; Sự cố${open ? `<span class="tab-badge">${open}</span>` : ""}</button>
+      <button class="admin-tab ${tab === "control" ? "active" : ""}" onclick="setSafetyTab('control')">${icon("cpu")} Điều khiển tủ</button>
+      <button class="admin-tab ${tab === "scenarios" ? "active" : ""}" onclick="setSafetyTab('scenarios')">${icon("siren")} Kịch bản &amp; Thử nghiệm</button>
+      <button class="admin-tab ${tab === "settings" ? "active" : ""}" onclick="setSafetyTab('settings')">${icon("shield")} Cấu hình &amp; Nhật ký</button>
+    </div>
+    ${bodyHtml}
+  </div>`;
 };
 /* =====================================================================
    TRUNG TÂM AN TOÀN: mức an toàn (từ - đến) · thực tế hiện tại · đề xuất xử lý · kịch bản sự cố
@@ -1530,11 +1729,11 @@ function incidentCard(inc) {
 }
 function incidentPanel() {
   const open = state.incidents.filter((i) => i.status === "OPEN"), recent = state.incidents.filter((i) => i.status === "RESOLVED").slice(0, 2);
-  return `<div class="card" id="incidentPanel"><div class="card-head"><div><h3>Trung tâm xử lý sự cố</h3><div class="sub">${open.length} sự cố đang xử lý · tự xử lý từng bước hoặc bật Tự động giải quyết</div></div>
-    <div class="auto-switch"><span><b>${icon("bolt")} Tự động giải quyết mặc định</b><small>${state.autoDefault ? "Bật: sự cố mới tự động được xử lý" : "Tắt: sự cố mới chờ bạn xử lý"}</small></span>
+  return `<div class="card" id="incidentPanel"><div class="card-head"><div><h3>Sự cố đang xử lý</h3><div class="sub">${open.length ? `${open.length} sự cố cần xử lý` : "Không có sự cố nào đang mở"}</div></div>
+    <div class="auto-switch"><span><b>${icon("bolt")} Tự động giải quyết</b><small>${state.autoDefault ? "Bật: sự cố mới tự động xử lý" : "Tắt: xử lý thủ công từng bước"}</small></span>
       <label class="switch"><input type="checkbox" ${state.autoDefault ? "checked" : ""} onchange="setAutoDefault(this.checked)"><span class="track"></span></label></div></div>
-    ${open.length ? `<div class="inc-grid">${open.map(incidentCard).join("")}</div>` : `<div class="empty">${icon("shield", "ic")}<br>Không có sự cố nào đang xử lý. Kích hoạt một kịch bản bên dưới để thử.</div>`}
-    ${recent.length ? `<div class="small muted" style="margin:14px 0 8px">Đã giải quyết gần đây</div><div class="inc-grid">${recent.map(incidentCard).join("")}</div>` : ""}</div>`;
+    ${open.length ? `<div class="inc-grid">${open.map(incidentCard).join("")}</div>` : ""}
+    ${recent.length ? `<div class="small muted" style="margin:12px 0 8px">Đã giải quyết gần đây</div><div class="inc-grid">${recent.map(incidentCard).join("")}</div>` : ""}</div>`;
 }
 async function runIncStep(id, i) { try { await post(`/api/incidents/${id}/steps/${i}/run`); toast("Đã hoàn thành bước", "success"); await refreshCore(); } catch (e) { toast(e.message, e.code === "CONDITION_NOT_MET" ? "warn" : "error", 5000); } }
 async function toggleIncAuto(id, on) { try { await post(`/api/incidents/${id}/auto`, { enabled: !!on }); toast(on ? "Đã bật Tự động giải quyết cho sự cố" : "Đã tắt Tự động — bạn tự xử lý", "info"); await refreshCore(); } catch (e) { toast(e.message, "error"); } }
@@ -1560,98 +1759,7 @@ async function scnAct(id, i) {
   const m = stationMetrics(st); m.n = m.hot ? m.hot.slot_number : 1;
   await sc.acts[i][1](m);
 }
-function safetyConsole() {
-  const st = stationOf(curCode()) || state.stations[0]; if (!st) return "";
-  if (!state.adminStation) state.adminStation = st.station_code;
-  const m = stationMetrics(st), r = m.rule;
-  const tw = r.max_temp_warn || 48, tc = r.max_temp_crit || 60, hotT = m.hot ? m.hot.slot_temp_c : m.cab;
-  const rows = [
-    zoneRow({ label: "Nhiệt độ tủ", ic: "thermo", value: m.cab, unit: "°C", min: 15, max: Math.max(80, tc + 15), warn: tw, crit: tc, dir: "high" }),
-    zoneRow({ label: `Nhiệt độ ngăn nóng nhất${m.hot ? " (#" + m.hot.slot_number + ")" : ""}`, ic: "thermo", value: hotT, unit: "°C", min: 15, max: Math.max(80, tc + 15), warn: tw, crit: tc, dir: "high" }),
-    zoneRow({ label: "Nồng độ khói MQ-2", ic: "smoke", value: m.smoke, unit: " ppm", min: 0, max: Math.max(600, (r.max_smoke_crit || 380) + 150), warn: r.max_smoke_warn || 200, crit: r.max_smoke_crit || 380, dir: "high", dec: 0 }),
-    zoneRow({ label: `Lệch áp cell lớn nhất${m.wide ? " (#" + m.wide.slot_number + ")" : ""}`, ic: "cpu", value: m.wide ? m.wide.cell_delta_mv : 0, unit: " mV", min: 0, max: (r.max_cell_delta_mv || 120) * 1.8, warn: Math.round((r.max_cell_delta_mv || 120) * 0.6), crit: r.max_cell_delta_mv || 120, dir: "high", dec: 0 }),
-    zoneRow({ label: `Sức khỏe pin SoH thấp nhất${m.lowSoh ? " (#" + m.lowSoh.slot_number + ")" : ""}`, ic: "battery", value: m.lowSoh ? m.lowSoh.soh : 100, unit: "%", min: 50, max: 100, warn: (r.min_soh_healthy || 75) + 8, crit: r.min_soh_healthy || 75, dir: "low", dec: 0 }),
-    zoneRow({ label: "Dòng điện cấp sạc (cài đặt)", ic: "bolt", value: m.curA, unit: " A", min: 0, max: 30, warn: 16, crit: 22, dir: "high", note: `Đang sạc ${m.charging}/6 ngăn · Đề xuất theo nhiệt độ hiện tại: <b>${recCurrent(m)} A</b>${recCurrent(m) === 0 ? " (ngắt sạc)" : ""}` }),
-  ];
-  const lv = rows.map((h) => (h.includes("lvl2") ? 2 : h.includes("lvl1") ? 1 : 0));
-  const overall = Math.max(0, ...lv, st.status === "EMERGENCY" ? 2 : 0);
-  const recs = buildRecs(m); window.__recs = recs;
-  const heroTxt = ["Mọi chỉ số nằm trong vùng an toàn. Hệ thống đang giám sát liên tục.", "Có chỉ số tiến gần/vượt ngưỡng cảnh báo — nên can thiệp sớm theo đề xuất bên dưới.", "Có chỉ số ở mức NGUY HIỂM — xử lý ngay, ưu tiên ngắt dòng và cách ly."][overall];
-  const counts = [0, 1, 2].map((k) => lv.filter((x) => x === k).length);
-  return `<div class="stack">
-    <div class="level-hero L${overall}"><div class="lh-ring">${icon(overall === 0 ? "shield" : overall === 1 ? "alert" : "siren")}</div>
-      <div class="lh-main"><div class="lh-top"><span class="lh-tag">MỨC AN TOÀN TRẠM</span><div class="filter-chips">${state.stations.map((s) => `<span class="chip ${s.station_code === st.station_code ? "active" : ""}" onclick="pickStation('${s.station_code}')">${esc(s.station_code)}</span>`).join("")}</div></div>
-        <div class="lh-title">${LVL_NAME[overall]}</div><div class="lh-sub">${heroTxt}</div>
-        <div class="lh-counts"><span class="badge b-green">${counts[0]} an toàn</span><span class="badge b-warn">${counts[1]} cảnh báo</span><span class="badge b-red">${counts[2]} nguy hiểm</span><span class="badge b-gray">Trạng thái: ${esc(VN[st.status] || st.status)}</span></div></div>
-      <button class="btn btn-primary btn-lg" onclick="applyAllRecs()" ${overall === 0 ? "disabled" : ""}>${icon("bolt")} Áp dụng đề xuất tự động</button></div>
-    ${incidentPanel()}
-    ${noticeComposer()}
-    <div class="analytics" style="grid-template-columns:1.5fr 1fr">
-      <div class="card"><div class="card-head"><h3>Ma trận an toàn — ngưỡng &amp; thực tế</h3><span class="sub">${esc(st.station_code)} · cập nhật realtime</span></div>${rows.join("")}</div>
-      <div class="card"><div class="card-head"><h3>Đề xuất xử lý</h3><span class="sub">${recs.length} đề xuất</span></div>
-        ${recs.length ? recs.map((x, i) => `<div class="rec-card S${x.sev}"><div class="rc-head"><span class="rc-ic">${icon(x.ic)}</span><b>${x.title}</b></div><p>${x.why}</p>
-          <div class="rc-actions"><button class="btn btn-sm ${x.auto.cls}" onclick="recAct(${i},'auto')">${icon("bolt")} ${x.auto.label}</button></div>
-          ${x.fallback.length ? `<div class="rc-fb"><span>Nếu không tự điều chỉnh được:</span>${x.fallback.map((f, j) => `<button class="btn btn-sm ${f.cls}" onclick="recAct(${i},${j})">${f.label}</button>`).join("")}</div>` : ""}</div>`).join("")
-          : `<div class="empty">${icon("shield", "ic")}<br>Không có đề xuất — mọi thứ đang ổn định</div>`}
-        <div class="rec-tools"><button class="btn btn-sm btn-ghost" onclick="cutAll()">${icon("bolt")} Master Cut-off</button><button class="btn btn-sm btn-ghost" onclick="sx('SET_BUZZER',1,{buzzer_on:false},'Đã tắt còi')">${icon("bell")} Tắt còi</button></div></div></div>
-    <div class="card"><div class="card-head"><div><h3>Kịch bản sự cố &amp; cách giải quyết</h3><div class="sub">Từ mức trung bình đến tồi tệ nhất · bấm nút để thực thi trên trạm đang chọn (${esc(st.station_code)})</div></div>
-      <div class="demo-sim"><button class="btn btn-sm btn-danger" onclick="demoSim('thermal_runaway')">${icon("siren")} Cháy pin</button><button class="btn btn-sm btn-warn" onclick="demoSim('bms_fault')">${icon("alert")} Lệch cell</button><button class="btn btn-sm btn-ghost" onclick="demoSim('wifi_loss')">Mất mạng</button><button class="btn btn-sm btn-soft" onclick="demoSim('normal')">${icon("check")} Bình thường</button></div></div>
-      <div class="scn-grid">${SAFETY_SCENARIOS.map((sc) => `<div class="scn-card L${sc.lvl} ${sc.id === "runaway" ? "worst" : ""}"><div class="scn-head"><span class="rc-ic">${icon(sc.ic)}</span><div><b>${sc.title}</b><div class="small muted">${sc.sign}</div></div><span class="badge ${sc.id === "runaway" ? "b-red" : sc.lvl === 2 ? "b-warn" : "b-blue"}">${sc.tag}</span></div>
-        <div class="scn-risk">⚠ ${sc.risk}</div><ol>${sc.steps.map((s) => `<li>${s}</li>`).join("")}</ol>
-        <div class="auto-box"><div class="ab-title">${icon("bolt")} Bấm 1 phát sẽ tự động:</div><ul>${(PB_AUTO[sc.id] || []).map((s) => `<li>${s}</li>`).join("")}</ul>
-          <button class="btn btn-block ${sc.lvl === 2 ? "btn-danger" : "btn-primary"}" onclick="activatePlaybook('${sc.id}')">${icon("siren")} Kích hoạt kịch bản</button></div>
-        <div class="small muted" style="margin-bottom:6px">Hoặc thao tác lẻ từng bước:</div>
-        <div class="rc-actions">${sc.acts.map((a, i) => `<button class="btn btn-sm ${a[2] || "btn-ghost"}" onclick="scnAct('${sc.id}',${i})">${a[0]}</button>`).join("")}</div></div>`).join("")}</div></div></div>`;
-}
-
-function adminSection() {
-  const code = state.adminStation || state.selectedStation, st = stationOf(code), r = (st && st.safety_rule) || {};
-  const opts = state.stations.map((s) => `<option value="${s.station_code}" ${s.station_code === code ? "selected" : ""}>${esc(s.station_code)}</option>`).join("");
-  const curA = state.chargeSliderVal != null ? state.chargeSliderVal : Number((st && st.max_charge_current_a) || 14.0);
-  const isMaint = st && st.status === "MAINTENANCE";
-  const buzzerOn = !!(st && st.buzzer_on);
-  const fanOn = !!(st && st.fan_on);
-  const field = (id, label, val, step) => `<label class="field"><span>${label}</span><input class="input" id="${id}" type="number" step="${step}" value="${val ?? ""}"></label>`;
-
-  return `<div class="grid-2"><div class="card"><div class="card-head"><h3>Điều khiển Thiết bị, Dòng sạc &amp; Sửa chữa</h3>${st ? badge(st.status) : ""}</div>
-    <div class="ctl-grid" style="margin-bottom:12px">
-      <select class="select" id="adStation" onchange="state.adminStation=this.value;state.chargeSliderVal=null;renderPage()">${opts}</select>
-      <select class="select" id="adSlot">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">Ngăn #${n}</option>`).join("")}</select>
-    </div>
-    ${st ? `<div class="actuator-strip">
-      <span class="badge b-blue">Dòng sạc: <b>${Number(st.max_charge_current_a || 14).toFixed(1)}A</b></span>
-      <span class="badge ${buzzerOn ? "b-red" : "b-gray"}">Còi tủ: ${buzzerOn ? "ĐANG KÊU" : "Tắt"}</span>
-      <span class="badge ${fanOn ? "b-blue" : "b-gray"}">Quạt: ${fanOn ? "BẬT" : "Tắt"}</span>
-      <span class="badge ${st.fire_suppression_on ? "b-red" : "b-gray"}">Dập cháy: ${st.fire_suppression_on ? "XẢ" : "Sẵn sàng"}</span>
-    </div>` : ""}
-    <div class="slider-box">
-      <div class="row-between"><b style="font-size:13.5px">${icon("bolt")} Điều chỉnh dòng điện cấp sạc (A)</b><b id="curAmpLabel" style="color:var(--primary);font-size:16px">${curA.toFixed(1)} A</b></div>
-      <input type="range" id="chargeRange" min="2" max="25" step="0.5" value="${curA}" oninput="state.chargeSliderVal=parseFloat(this.value);$('curAmpLabel').textContent=state.chargeSliderVal.toFixed(1)+' A'">
-      <div class="row-between" style="flex-wrap:wrap;gap:8px">
-        <div class="preset-row">${[[5, "5A Chậm"], [10, "10A Tiêu chuẩn"], [14, "14A Mặc định"], [20, "20A Nhanh"]].map(([v, l]) => `<button type="button" class="preset-btn ${Math.abs(curA - v) < 0.1 ? "active" : ""}" onclick="setAmpPreset(${v})">${l}</button>`).join("")}</div>
-        <button class="btn btn-sm btn-primary" onclick="applyChargeCurrent()">Áp dụng dòng sạc</button>
-      </div>
-    </div>
-    <div class="ctl-grid">
-      <button class="btn ${buzzerOn ? "btn-ghost" : "btn-warn"}" onclick="adminCtl('SET_BUZZER',{buzzer_on:${!buzzerOn}})">${icon("bell")} ${buzzerOn ? "Tắt còi báo tủ" : "Bật còi báo tủ"}</button>
-      <button class="btn btn-ghost" onclick="adminCtl('SET_FAN',{fan_on:${!fanOn}})">${icon("fan")} ${fanOn ? "Tắt quạt tủ" : "Bật quạt tủ"}</button>
-      <button class="btn btn-ghost" onclick="adminCtl('UNLOCK_SLOT')">Mở khóa solenoid</button>
-      <button class="btn btn-ghost" onclick="adminCtl('LOCK_SLOT')">Đóng khóa solenoid</button>
-      <button class="btn btn-soft" onclick="adminCtl('SET_CHARGER',{charger_on:true})">Bật sạc ngăn</button>
-      <button class="btn btn-warn" onclick="adminCtl('SET_CHARGER',{charger_on:false})">Ngắt sạc ngăn</button>
-      <button class="btn btn-primary" onclick="adminCtl('REPAIR_SLOT')">${icon("check")} Sửa &amp; Khôi phục ngăn</button>
-      <button class="btn btn-ghost" onclick="adminCtl('QUARANTINE_SLOT')">Cách ly ngăn lỗi</button>
-      <button class="btn ${isMaint ? "btn-soft" : "btn-warn"}" onclick="adminCtl('SET_MAINTENANCE',{active:${!isMaint}})">${isMaint ? "Mở lại hoạt động trạm" : "Chuyển trạm sang Bảo trì"}</button>
-      <button class="btn btn-danger" onclick="adminConfirm('TRIGGER_FIRE_SUPPRESSION',{active:true})">Xả dập cháy</button>
-      <button class="btn btn-primary" style="grid-column:1/-1" onclick="adminCtl('RESET_ALARM')">Reset báo động &amp; Khôi phục toàn trạm</button>
-    </div></div>
-    <div class="card"><div class="card-head"><h3>Ngưỡng an toàn &amp; đơn giá — ${esc(code)}</h3></div><form onsubmit="saveRules(event)"><div class="rules-grid">
-      ${field("rTW", "Nhiệt cảnh báo (°C)", r.max_temp_warn, 0.5)}${field("rTC", "Nhiệt khẩn cấp (°C)", r.max_temp_crit, 0.5)}${field("rSW", "Khói cảnh báo (ppm)", r.max_smoke_warn, 5)}${field("rSC", "Khói khẩn cấp (ppm)", r.max_smoke_crit, 5)}
-      ${field("rSoh", "SoH tối thiểu (%)", r.min_soh_healthy, 1)}${field("rDv", "Lệch cell tối đa (mV)", r.max_cell_delta_mv, 5)}${field("rFee", "Phí mở tủ (VND)", r.swap_base_fee_vnd, 500)}${field("rKwh", "Giá điện (VND/kWh)", r.price_per_kwh_vnd, 500)}</div>
-      <button class="btn btn-primary btn-block">Lưu cấu hình ngưỡng</button></form></div></div>
-    <div class="card"><div class="card-head"><h3>Nhật ký kiểm vết (Audit Log)</h3><span class="sub">${state.auditLogs.length} bản ghi gần nhất</span></div><div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead><tbody>
-    ${state.auditLogs.map((l) => `<tr><td>${fmtTime(l.created_at)}</td><td>${esc(l.actor_username)}</td><td><b>${esc(l.action)}</b></td><td>${esc(l.target_type)}:${esc(l.target_id)}</td><td style="max-width:340px;white-space:normal;word-break:break-word"><code class="small">${esc(JSON.stringify(l.detail))}</code></td></tr>`).join("")}</tbody></table></div></div>`;
-}
+function pickStation(code) { state.adminStation = code; state.chargeSliderVal = null; renderPage(); }
 function setAmpPreset(v) {
   state.chargeSliderVal = v;
   if ($("chargeRange")) $("chargeRange").value = v;
@@ -1683,31 +1791,51 @@ async function saveRules(ev) {
 /* ---------------------------- KHÁCH HÀNG & DOANH THU (ADMIN) ---------------------------- */
 const customersBase = () => {
   if (!isAdmin()) return `<div class="empty">Khu vực chỉ dành cho tài khoản quản trị.</div>`;
-  const ov = state.adminOverview || {}, riders = ov.riders || [];
+  const ov = state.adminOverview || {}, riders = ov.riders || [], filtered = filterRiders();
   return `<div class="stack">
     <div class="kpis">
       <div class="kpi"><span>Tổng doanh thu</span><b style="color:var(--primary)">${cnt("rev", ov.total_revenue_vnd || 0, { vnd: true })}</b></div>
       <div class="kpi"><span>Lượt đổi hoàn tất</span><b>${cnt("swaps", ov.completed_swaps || 0)}</b></div>
-      <div class="kpi"><span>Tổng điện năng bán</span><b>${cnt("kwh", ov.total_kwh || 0, { dec: 2, suffix: " kWh" })}</b></div>
-      <div class="kpi"><span>Tổng khách hàng</span><b>${cnt("riders", riders.length)}</b></div>
+      <div class="kpi"><span>Điện năng đã cấp</span><b>${cnt("kwh", ov.total_kwh || 0, { dec: 2, suffix: " kWh" })}</b></div>
+      <div class="kpi"><span>Khách hàng</span><b>${cnt("riders", riders.length)}</b></div>
     </div>
-    <div class="card"><div class="card-head"><div><h3>Danh sách Khách hàng &amp; Hỗ trợ Ví</h3><div class="sub">${riders.length} tài khoản RIDER</div></div><button class="btn btn-sm btn-ghost" onclick="exportUsersCsv()">${icon("download")} Xuất CSV dữ liệu người dùng</button></div>
-      <div class="table-wrap"><table class="compact"><thead><tr><th>Khách hàng</th><th>SĐT / Gmail</th><th>Biển số</th><th>RFID</th><th>Pin trên xe</th><th>Lượt đổi</th><th>Tổng chi</th><th>Tiền ví</th><th>Tiền thưởng</th><th>Thao tác</th></tr></thead><tbody>
-      ${riders.map((r) => `<tr>
-        <td><b>${esc(r.full_name)}</b><br><span class="small muted">${esc(r.username)}</span></td>
-        <td>${esc(r.phone || "—")}<br><span class="small muted">${esc(r.email || "")}</span></td>
-        <td>${esc(r.vehicle_plate || "—")}</td>
-        <td><code>${esc(r.rfid_uid || "—")}</code></td>
-        <td>${r.active_battery_uid ? `<b>${esc(r.active_battery_uid)}</b> (${Number(r.active_battery_soc || 0).toFixed(0)}%)` : '<span class="muted">Không có</span>'}</td>
-        <td>${r.completed_swaps}</td>
-        <td>${fmtVnd(r.total_spent_vnd)}</td>
-        <td><b style="color:var(--primary)">${fmtVnd(r.wallet_balance_vnd)}</b></td>
-        <td><b style="color:var(--warn)">${fmtVnd(r.bonus_balance_vnd || 0)}</b></td>
-        <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id})">+ Cộng thưởng / hoàn</button></td>
-      </tr>`).join("")}
+    <div class="card"><div class="card-head"><div><h3>Danh sách khách hàng</h3><div class="sub" id="custCount">Hiển thị ${filtered.length}/${riders.length} tài khoản</div></div>
+      <div class="table-toolbar">
+        <input class="input search-input" id="custSearch" placeholder="Tìm tên, SĐT, email, biển số, mã pin…" value="${esc(state.custQuery)}" oninput="onCustSearch(this.value)">
+        <button class="btn btn-sm btn-ghost" onclick="exportUsersCsv()">${icon("download")} Xuất CSV</button>
+      </div></div>
+      <div class="table-wrap"><table class="compact"><thead><tr><th>Khách hàng</th><th>SĐT / Gmail</th><th>Biển số</th><th>RFID</th><th>Pin trên xe</th><th>Lượt đổi</th><th>Tổng chi</th><th>Tiền ví</th><th>Tiền thưởng</th><th>Thao tác</th></tr></thead><tbody id="custTbody">
+      ${customerTableRows(filtered)}
       </tbody></table></div></div>
   </div>`;
 };
+function filterRiders() {
+  const riders = (state.adminOverview && state.adminOverview.riders) || [];
+  const q = (state.custQuery || "").trim().toLowerCase();
+  if (!q) return riders;
+  return riders.filter((r) => [r.full_name, r.username, r.phone, r.email, r.vehicle_plate, r.active_battery_uid].join(" ").toLowerCase().includes(q));
+}
+function customerTableRows(rows) {
+  if (!rows.length) return `<tr><td colspan="10" style="text-align:center;padding:24px" class="muted">Không tìm thấy khách hàng phù hợp</td></tr>`;
+  return rows.map((r) => `<tr>
+    <td><b>${esc(r.full_name)}</b><br><span class="small muted">${esc(r.username)}</span></td>
+    <td>${esc(r.phone || "—")}<br><span class="small muted">${esc(r.email || "")}</span></td>
+    <td>${esc(r.vehicle_plate || "—")}</td>
+    <td><code>${esc(r.rfid_uid || "—")}</code></td>
+    <td>${r.active_battery_uid ? `<b>${esc(r.active_battery_uid)}</b> (${Number(r.active_battery_soc || 0).toFixed(0)}%)` : '<span class="muted">Không có</span>'}</td>
+    <td>${r.completed_swaps}</td>
+    <td>${fmtVnd(r.total_spent_vnd)}</td>
+    <td><b style="color:var(--primary)">${fmtVnd(r.wallet_balance_vnd)}</b></td>
+    <td><b style="color:var(--warn)">${fmtVnd(r.bonus_balance_vnd || 0)}</b></td>
+    <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id})">+ Cộng thưởng / hoàn</button></td>
+  </tr>`).join("");
+}
+function onCustSearch(val) {
+  state.custQuery = val;
+  const all = (state.adminOverview && state.adminOverview.riders) || [], rows = filterRiders();
+  if ($("custTbody")) $("custTbody").innerHTML = customerTableRows(rows);
+  if ($("custCount")) $("custCount").textContent = `Hiển thị ${rows.length}/${all.length} tài khoản`;
+}
 function downloadCsv(name, rows) {
   const csv = "\ufeff" + rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = name; a.click();
@@ -2263,40 +2391,24 @@ async function adminDeletePromo(code) {
 PAGES.rewards = () => {
   const promos = loadPromos();
   if (isAdmin()) {
-    return `<div class="stack">
-      <div class="kpis">
-        <div class="kpi"><span>Chương trình đang chạy</span><b style="color:var(--primary)">${promos.length}</b></div>
-        <div class="kpi"><span>Ưu đãi hạng Bạc / Vàng / KC</span><b>5% · 10% · 15%</b></div>
-        <div class="kpi"><span>Quà điểm danh &amp; Ngày</span><b>+5 điểm/ngày</b></div>
-        <div class="kpi"><span>Thưởng giới thiệu bạn</span><b>20.000 đ</b></div>
-      </div>
-      <div class="grid-2">
-        <div class="card"><div class="card-head"><h3>Tạo mã khuyến mãi &amp; Tri ân mới</h3></div>
-          <form onsubmit="adminCreatePromo(event)">
-            <div class="grid-2" style="gap:12px">
-              <label class="field"><span>Mã voucher (viết liền)</span><div class="input-wrap"><input id="prCode" placeholder="VD: CUOITUAN20" required></div></label>
-              <label class="field"><span>Loại ưu đãi</span><select class="select" id="prType"><option value="fixed">Giảm cố định (VND)</option><option value="pct">Giảm theo %</option></select></label>
-            </div>
-            <label class="field"><span>Tiêu đề chương trình</span><div class="input-wrap"><input id="prTitle" placeholder="VD: Tri ân cuối tuần — Giảm 15.000đ" required></div></label>
-            <div class="grid-2" style="gap:12px">
-              <label class="field"><span>Mức giảm (VND hoặc %)</span><div class="input-wrap"><input id="prVal" type="number" value="15000" required></div></label>
-              <label class="field"><span>Giảm tối đa (VND, nếu %)</span><div class="input-wrap"><input id="prMax" type="number" value="20000"></div></label>
-            </div>
-            <label class="check-row" style="cursor:pointer"><input type="checkbox" id="prSendNotice" checked><span>Hiển thị banner nổi bật trong mục Ưu đãi &amp; Tri ân</span></label>
-            <button class="btn btn-primary btn-block">${icon("gift")} Phát hành mã ưu đãi</button>
-          </form>
-        </div>
-        <div class="card"><div class="card-head"><h3>Chính sách hạng Thành viên tự động</h3></div>
-          <div class="onboard-list">
-            <div class="ob-item"><div class="ob-dot">I</div><div class="is-main"><b>Hạng Đồng (0–99 điểm)</b><span class="small muted">Nhận mã Chào bạn mới CHAOBAN -10.000đ + Điểm danh hàng ngày</span></div></div>
-            <div class="ob-item"><div class="ob-dot">II</div><div class="is-main"><b>Hạng Bạc (100+ điểm)</b><span class="small muted">Tự động giảm <b>5%</b> mọi lượt đổi pin (cộng dồn voucher)</span></div></div>
-            <div class="ob-item"><div class="ob-dot">III</div><div class="is-main"><b>Hạng Vàng (300+ điểm)</b><span class="small muted">Tự động giảm <b>10%</b> mọi lượt đổi pin + ưu tiên giữ pin đầy</span></div></div>
-            <div class="ob-item done"><div class="ob-dot">IV</div><div class="is-main"><b>Hạng Kim cương (600+ điểm)</b><span class="small muted">Tự động giảm <b>15%</b> trọn đời + quà sinh nhật / nâng cấp</span></div></div>
+    return `<div class="grid-2">
+      <div class="card"><div class="card-head"><h3>Tạo mã khuyến mãi mới</h3></div>
+        <form onsubmit="adminCreatePromo(event)">
+          <div class="grid-2" style="gap:12px">
+            <label class="field"><span>Mã voucher (viết liền)</span><div class="input-wrap"><input id="prCode" placeholder="VD: CUOITUAN20" required></div></label>
+            <label class="field"><span>Loại ưu đãi</span><select class="select" id="prType"><option value="fixed">Giảm cố định (VND)</option><option value="pct">Giảm theo %</option></select></label>
           </div>
-        </div>
+          <label class="field"><span>Tiêu đề chương trình</span><div class="input-wrap"><input id="prTitle" placeholder="VD: Tri ân cuối tuần — Giảm 15.000đ" required></div></label>
+          <div class="grid-2" style="gap:12px">
+            <label class="field"><span>Mức giảm (VND hoặc %)</span><div class="input-wrap"><input id="prVal" type="number" value="15000" required></div></label>
+            <label class="field"><span>Giảm tối đa (VND, nếu %)</span><div class="input-wrap"><input id="prMax" type="number" value="20000"></div></label>
+          </div>
+          <label class="check-row" style="cursor:pointer"><input type="checkbox" id="prSendNotice" checked><span>Gửi thông báo trong mục Ưu đãi cho khách hàng</span></label>
+          <button class="btn btn-primary btn-block">${icon("gift")} Phát hành mã ưu đãi</button>
+        </form>
       </div>
-      <div class="card"><div class="card-head"><h3>Danh sách mã khuyến mãi đang kích hoạt</h3><span class="sub">${promos.length} mã</span></div>
-        <div class="voucher-grid">${promos.map((p) => `<div class="voucher">
+      <div class="card"><div class="card-head"><h3>Mã đang kích hoạt</h3><span class="sub">${promos.length} mã · HSD 30 ngày</span></div>
+        <div class="stack" style="gap:10px">${promos.map((p) => `<div class="voucher">
           <div class="v-badge">${p.type === "pct" ? `-${p.value}%` : `-${Math.round(p.value / 1000)}k`}<small>${esc(p.tag || "Ưu đãi")}</small></div>
           <div class="v-main"><b>${esc(p.title)}</b><p>${esc(p.desc)}</p>
             <div class="row-between" style="flex-wrap:wrap;gap:6px"><span class="v-code">${esc(p.code)}</span>
