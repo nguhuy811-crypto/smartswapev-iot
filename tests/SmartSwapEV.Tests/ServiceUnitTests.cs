@@ -431,4 +431,53 @@ public sealed class ServiceUnitTests : IDisposable
             try { Directory.Delete(legacyDir, recursive: true); } catch { /* ignore */ }
         }
     }
+
+    [Fact]
+    public void AdminBulkDeleteRidersCleansBatteriesReleasesSlotsAndBlocksAdminDeletion()
+    {
+        var admin = _app.UserRepo.GetByUsername("admin")!;
+
+        // 1. Admin account deletion must be blocked
+        var admEx = Assert.Throws<AppException>(() => _app.UserRepo.DeleteRiders([admin.AsLong("id")], admin));
+        Assert.Equal("CANNOT_DELETE_ADMIN", admEx.Code);
+
+        // 2. Clone/unused rider (0 swaps) + unused registered battery
+        var cloneReg = _app.AuthService.Register("Khách dùng thử #9991", "0931009991", "clone9991@demo.local", "secret6", "29TEST-9991", "BAT-CLN-9991");
+        var cloneUid = ((IDictionary<string, object?>)cloneReg["user"]!).AsLong("id");
+
+        // 3. Rider who swapped (now holds station battery BAT-LFP-001)
+        var swappedReg = _app.AuthService.Register("Khách đã đổi", "0931009992", "swapped9992@test.vn", "secret6", "29B1-9992", "BAT-SWP-9992");
+        var swappedUid = ((IDictionary<string, object?>)swappedReg["user"]!).AsLong("id");
+        _app.SwapService.TopupWallet(swappedUid, 50000, "MOMO_QR");
+        var swDone = _app.SwapService.InitiateSwap(swappedUid, "STN-HUST-01", "RFID");
+        _app.SwapService.ConfirmBatteryReturned(swDone.AsString("session_code"));
+        _app.SwapService.ConfirmBatteryDispensed(swDone.AsString("session_code"));
+        Assert.Equal("BAT-LFP-001", _app.BatteryRepo.GetUserActiveBattery(swappedUid)!.AsString("battery_uid"));
+
+        // 4. Rider with an active AWAITING_RETURN swap holding reserved slots on STN-CG-02
+        var activeReg = _app.AuthService.Register("Khách đang giữ ngăn", "0931009993", "active9993@test.vn", "secret6", "29B1-9993", "BAT-ACT-9993");
+        var activeUid = ((IDictionary<string, object?>)activeReg["user"]!).AsLong("id");
+        _app.SwapService.TopupWallet(activeUid, 50000, "MOMO_QR");
+        var swActive = _app.SwapService.InitiateSwap(activeUid, "STN-CG-02", "RFID");
+        Assert.Equal("AWAITING_RETURN", swActive.AsString("state"));
+        Assert.True(_app.Db.QueryScalar<long>("SELECT COUNT(*) FROM slots WHERE status = 'RESERVED'") > 0);
+
+        // Bulk delete all 3 riders together
+        var res = _app.UserRepo.DeleteRiders([cloneUid, swappedUid, activeUid], admin);
+        Assert.Equal(3, res.AsLong("deleted_count"));
+
+        Assert.Null(_app.UserRepo.GetById(cloneUid));
+        Assert.Null(_app.UserRepo.GetById(swappedUid));
+        Assert.Null(_app.UserRepo.GetById(activeUid));
+
+        // Unused batteries removed; swapped station battery BAT-LFP-001 returned cleanly to STOCK
+        Assert.Null(_app.BatteryRepo.GetByUid("BAT-CLN-9991"));
+        Assert.Null(_app.BatteryRepo.GetByUid("BAT-ACT-9993"));
+        var lfp001 = _app.BatteryRepo.GetByUid("BAT-LFP-001")!;
+        Assert.Equal("STOCK", lfp001.AsString("holder_type"));
+        Assert.Null(lfp001.AsNullableLong("holder_user_id"));
+
+        // Reserved slots from deleted active swap are freed immediately
+        Assert.Equal(0L, _app.Db.QueryScalar<long>("SELECT COUNT(*) FROM slots WHERE status = 'RESERVED'"));
+    }
 }

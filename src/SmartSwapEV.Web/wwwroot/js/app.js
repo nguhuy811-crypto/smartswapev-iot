@@ -46,6 +46,7 @@ const state = {
   adminOverview: null, chargeSliderVal: null, countCache: {}, incidents: [], autoDefault: false, notices: [], feedback: [], myFeedback: null, fbRating: 0,
   guideTab: "", calcKm: 25, selectedVoucher: "", promos: [], loyalty: null,
   safetyTab: "alerts", adminSlot: 1, batFilter: "ALL", batQuery: "", custQuery: "",
+  selectedUsers: new Set(),
 };
 
 const IC = {
@@ -95,6 +96,7 @@ IC.ticket = '<path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1a2 2 0 0 0 0 4v1a2 2 
 IC.book = '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>';
 IC.copy = '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>';
 IC.sparkle = '<path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7z"/><path d="M5 19l.8 2 .8-2 2-.8-2-.8-.8-2-.8 2-2 .8z"/>';
+IC.trash = '<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>';
 const BRAND_LOGO_IMG = '<img src="/img/logo.svg" alt="SmartSwapEV" />';
 function icon(name, cls = "ic") {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[name] || ""}</svg>`;
@@ -215,6 +217,8 @@ async function refreshCore({ render = true } = {}) {
       state.feedback = fbRes.feedback || []; state.feedbackSummary = fbRes.summary || {};
       state.auditLogs = auditRes.audit_logs || [];
       state.adminOverview = ovRes;
+      const validIds = new Set((ovRes.riders || []).map((x) => x.id));
+      state.selectedUsers = new Set([...(state.selectedUsers || [])].filter((id) => validIds.has(id)));
       state.incidents = incRes.incidents || [];
       state.autoDefault = !!incRes.auto_default;
     } else {
@@ -262,6 +266,7 @@ function connectSSE() {
   sse.addEventListener("telemetry", softTelemetry);
   sse.addEventListener("swap_update", (ev) => { handleSwapEvent(ev); soft(); });
   sse.addEventListener("payment", soft);
+  sse.addEventListener("users", soft);
   sse.addEventListener("notices", () => refreshNotices());
   sse.addEventListener("promos", soft);
   sse.addEventListener("incident", (ev) => {
@@ -561,7 +566,7 @@ async function removeDevice(cid) {
 function logout(silent) {
   state.token = ""; state.user = null; state.loyalty = null; state.selectedVoucher = ""; state.promos = [];
   state.myFeedback = null; state.refreshSeq += 1; state.refreshing = false; state.pendingRefresh = false; state.pendingRender = false;
-  state.swapBusy = false; state.visitedPages = new Set();
+  state.swapBusy = false; state.visitedPages = new Set(); state.selectedUsers = new Set();
   state.activeBattery = null; state.activeSwap = null;
   localStorage.removeItem("smartswapev_token");
   if (state.sse) { state.sse.close(); state.sse = null; }
@@ -1384,6 +1389,7 @@ const AUDIT_KEY_VN = {
   returned_battery_uid: "Pin trả", dispensed_battery_uid: "Pin lấy", battery_uid: "Mã pin",
   auth_method: "Xác thực", voucher_code: "Mã ưu đãi", action: "Lệnh", current_a: "Dòng sạc",
   scenario: "Kịch bản", status: "Trạng thái", rating: "Đánh giá", title: "Tiêu đề",
+  deleted_count: "Số TK đã xóa", usernames: "Tài khoản",
 };
 function formatAuditDetail(detail) {
   if (!detail || typeof detail !== "object") return "—";
@@ -1792,6 +1798,9 @@ async function saveRules(ev) {
 const customersBase = () => {
   if (!isAdmin()) return `<div class="empty">Khu vực chỉ dành cho tài khoản quản trị.</div>`;
   const ov = state.adminOverview || {}, riders = ov.riders || [], filtered = filterRiders();
+  const selSet = state.selectedUsers || (state.selectedUsers = new Set());
+  const allVisChecked = filtered.length > 0 && filtered.every((r) => selSet.has(r.id));
+  const selCount = selSet.size;
   return `<div class="stack">
     <div class="kpis">
       <div class="kpi"><span>Tổng doanh thu</span><b style="color:var(--primary)">${cnt("rev", ov.total_revenue_vnd || 0, { vnd: true })}</b></div>
@@ -1804,7 +1813,15 @@ const customersBase = () => {
         <input class="input search-input" id="custSearch" placeholder="Tìm tên, SĐT, email, biển số, mã pin…" value="${esc(state.custQuery)}" oninput="onCustSearch(this.value)">
         <button class="btn btn-sm btn-ghost" onclick="exportUsersCsv()">${icon("download")} Xuất CSV</button>
       </div></div>
-      <div class="table-wrap"><table class="compact"><thead><tr><th>Khách hàng</th><th>SĐT / Gmail</th><th>Biển số</th><th>RFID</th><th>Pin trên xe</th><th>Lượt đổi</th><th>Tổng chi</th><th>Tiền ví</th><th>Tiền thưởng</th><th>Thao tác</th></tr></thead><tbody id="custTbody">
+      <div class="cust-bulk-bar" id="custBulkBar">
+        <div class="asb-left">
+          <button type="button" class="btn btn-sm btn-ghost" onclick="selectTestCustomers()">Chọn acc dùng thử / test</button>
+          <button type="button" class="btn btn-sm btn-ghost" onclick="selectUnusedCustomers()">Chọn acc chưa đổi pin (0 lượt)</button>
+          ${selCount > 0 ? `<button type="button" class="btn btn-sm btn-ghost" onclick="clearCustomerSelection()">Bỏ chọn (${selCount})</button>` : ""}
+        </div>
+        <button type="button" class="btn btn-sm btn-danger" id="btnBulkDeleteUsers" ${selCount === 0 ? "disabled" : ""} onclick="confirmDeleteSelectedCustomers()">${icon("trash", "ic-xs")} Xóa đã chọn (${selCount})</button>
+      </div>
+      <div class="table-wrap"><table class="compact"><thead><tr><th class="col-check"><input type="checkbox" class="row-check" id="custCheckAll" title="Chọn tất cả đang hiển thị" ${allVisChecked ? "checked" : ""} onchange="toggleAllVisibleCustomers(this.checked)"></th><th>Khách hàng</th><th>SĐT / Gmail</th><th>Biển số</th><th>RFID</th><th>Pin trên xe</th><th>Lượt đổi</th><th>Tổng chi</th><th>Tiền ví</th><th>Tiền thưởng</th><th>Thao tác</th></tr></thead><tbody id="custTbody">
       ${customerTableRows(filtered)}
       </tbody></table></div></div>
   </div>`;
@@ -1816,24 +1833,102 @@ function filterRiders() {
   return riders.filter((r) => [r.full_name, r.username, r.phone, r.email, r.vehicle_plate, r.active_battery_uid].join(" ").toLowerCase().includes(q));
 }
 function customerTableRows(rows) {
-  if (!rows.length) return `<tr><td colspan="10" style="text-align:center;padding:24px" class="muted">Không tìm thấy khách hàng phù hợp</td></tr>`;
-  return rows.map((r) => `<tr>
-    <td><b>${esc(r.full_name)}</b><br><span class="small muted">${esc(r.username)}</span></td>
-    <td>${esc(r.phone || "—")}<br><span class="small muted">${esc(r.email || "")}</span></td>
-    <td>${esc(r.vehicle_plate || "—")}</td>
-    <td><code>${esc(r.rfid_uid || "—")}</code></td>
-    <td>${r.active_battery_uid ? `<b>${esc(r.active_battery_uid)}</b> (${Number(r.active_battery_soc || 0).toFixed(0)}%)` : '<span class="muted">Không có</span>'}</td>
-    <td>${r.completed_swaps}</td>
-    <td>${fmtVnd(r.total_spent_vnd)}</td>
-    <td><b style="color:var(--primary)">${fmtVnd(r.wallet_balance_vnd)}</b></td>
-    <td><b style="color:var(--warn)">${fmtVnd(r.bonus_balance_vnd || 0)}</b></td>
-    <td><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id})">+ Cộng thưởng / hoàn</button></td>
-  </tr>`).join("");
+  if (!rows.length) return `<tr><td colspan="11" style="text-align:center;padding:24px" class="muted">Không tìm thấy khách hàng phù hợp</td></tr>`;
+  const selSet = state.selectedUsers || new Set();
+  return rows.map((r) => {
+    const chk = selSet.has(r.id);
+    return `<tr class="${chk ? "row-selected" : ""}">
+      <td class="col-check"><input type="checkbox" class="row-check" ${chk ? "checked" : ""} onchange="toggleCustomerSelect(${r.id}, this.checked)"></td>
+      <td><b>${esc(r.full_name)}</b><br><span class="small muted">${esc(r.username)}</span></td>
+      <td>${esc(r.phone || "—")}<br><span class="small muted">${esc(r.email || "")}</span></td>
+      <td>${esc(r.vehicle_plate || "—")}</td>
+      <td><code>${esc(r.rfid_uid || "—")}</code></td>
+      <td>${r.active_battery_uid ? `<b>${esc(r.active_battery_uid)}</b> (${Number(r.active_battery_soc || 0).toFixed(0)}%)` : '<span class="muted">Không có</span>'}</td>
+      <td>${r.completed_swaps}</td>
+      <td>${fmtVnd(r.total_spent_vnd)}</td>
+      <td><b style="color:var(--primary)">${fmtVnd(r.wallet_balance_vnd)}</b></td>
+      <td><b style="color:var(--warn)">${fmtVnd(r.bonus_balance_vnd || 0)}</b></td>
+      <td><div class="row-actions"><button class="btn btn-sm btn-soft" onclick="openAdminCredit(${r.id})">+ Cộng thưởng</button><button class="btn btn-sm btn-ghost" style="color:var(--danger)" title="Xóa tài khoản này" onclick="confirmDeleteCustomers([${r.id}])">${icon("trash", "ic-xs")} Xóa</button></div></td>
+    </tr>`;
+  }).join("");
+}
+function syncCustomerSelectionUi() {
+  const rows = filterRiders(), selSet = state.selectedUsers || (state.selectedUsers = new Set());
+  if ($("custTbody")) $("custTbody").innerHTML = customerTableRows(rows);
+  const allBox = $("custCheckAll");
+  if (allBox) allBox.checked = rows.length > 0 && rows.every((r) => selSet.has(r.id));
+  const bar = $("custBulkBar");
+  if (bar) {
+    const selCount = selSet.size;
+    bar.innerHTML = `<div class="asb-left">
+        <button type="button" class="btn btn-sm btn-ghost" onclick="selectTestCustomers()">Chọn acc dùng thử / test</button>
+        <button type="button" class="btn btn-sm btn-ghost" onclick="selectUnusedCustomers()">Chọn acc chưa đổi pin (0 lượt)</button>
+        ${selCount > 0 ? `<button type="button" class="btn btn-sm btn-ghost" onclick="clearCustomerSelection()">Bỏ chọn (${selCount})</button>` : ""}
+      </div>
+      <button type="button" class="btn btn-sm btn-danger" id="btnBulkDeleteUsers" ${selCount === 0 ? "disabled" : ""} onclick="confirmDeleteSelectedCustomers()">${icon("trash", "ic-xs")} Xóa đã chọn (${selCount})</button>`;
+  }
+}
+function toggleCustomerSelect(id, on) {
+  if (!state.selectedUsers) state.selectedUsers = new Set();
+  if (on) state.selectedUsers.add(id); else state.selectedUsers.delete(id);
+  syncCustomerSelectionUi();
+}
+function toggleAllVisibleCustomers(on) {
+  if (!state.selectedUsers) state.selectedUsers = new Set();
+  filterRiders().forEach((r) => { if (on) state.selectedUsers.add(r.id); else state.selectedUsers.delete(r.id); });
+  syncCustomerSelectionUi();
+}
+function isCloneOrTestRider(r) {
+  const email = (r.email || "").toLowerCase(), name = (r.full_name || "").toLowerCase(), plate = (r.vehicle_plate || "").toUpperCase();
+  return email.endsWith("@demo.local") || email.endsWith("@test.vn") || plate.startsWith("29TEST-") || /(dùng thử|kiểm thử|\be2e\b|\btest\b|\bclone\b)/i.test(name);
+}
+function selectTestCustomers() {
+  const rows = filterRiders().filter(isCloneOrTestRider);
+  if (!rows.length) return toast("Không tìm thấy tài khoản dùng thử / test nào", "info");
+  state.selectedUsers = new Set(rows.map((r) => r.id));
+  syncCustomerSelectionUi();
+  toast(`Đã chọn ${rows.length} tài khoản dùng thử / test`, "info");
+}
+function selectUnusedCustomers() {
+  const rows = filterRiders().filter((r) => Number(r.completed_swaps || 0) === 0);
+  if (!rows.length) return toast("Không có tài khoản nào có 0 lượt đổi", "info");
+  state.selectedUsers = new Set(rows.map((r) => r.id));
+  syncCustomerSelectionUi();
+  toast(`Đã chọn ${rows.length} tài khoản có 0 lượt đổi pin`, "info");
+}
+function clearCustomerSelection() {
+  state.selectedUsers = new Set();
+  syncCustomerSelectionUi();
+}
+function confirmDeleteSelectedCustomers() {
+  const ids = [...(state.selectedUsers || [])];
+  if (ids.length) confirmDeleteCustomers(ids);
+}
+function confirmDeleteCustomers(ids) {
+  const riders = (state.adminOverview && state.adminOverview.riders) || [];
+  const targets = riders.filter((r) => ids.includes(r.id));
+  if (!targets.length) return toast("Vui lòng chọn ít nhất 1 tài khoản để xóa", "warn");
+  const sample = targets.slice(0, 4).map((r) => `<b>${esc(r.full_name)}</b> (${esc(r.phone || r.username)})`).join(", ") + (targets.length > 4 ? ` và ${targets.length - 4} tài khoản khác` : "");
+  confirmDialog(
+    `Xóa ${targets.length} tài khoản khách hàng?`,
+    `Tài khoản sẽ bị xóa vĩnh viễn: ${sample}. Pin thuộc trạm đang giữ trên xe sẽ tự động chuyển về <b>Kho dự phòng</b> (không ảnh hưởng dữ liệu trạm).`,
+    `Xóa ${targets.length} tài khoản`,
+    async () => {
+      try {
+        const res = await post("/api/admin/users/delete", { user_ids: targets.map((r) => r.id) });
+        if (!state.selectedUsers) state.selectedUsers = new Set();
+        targets.forEach((r) => state.selectedUsers.delete(r.id));
+        const stockNote = res.returned_to_stock && res.returned_to_stock.length ? ` · Đã thu hồi ${res.returned_to_stock.length} pin về kho` : "";
+        toast(`Đã xóa ${res.deleted_count} tài khoản${stockNote}`, "success", 4500);
+        await refreshCore();
+      } catch (e) { toast(e.message, "error"); }
+    },
+    true);
 }
 function onCustSearch(val) {
   state.custQuery = val;
   const all = (state.adminOverview && state.adminOverview.riders) || [], rows = filterRiders();
-  if ($("custTbody")) $("custTbody").innerHTML = customerTableRows(rows);
+  syncCustomerSelectionUi();
   if ($("custCount")) $("custCount").textContent = `Hiển thị ${rows.length}/${all.length} tài khoản`;
 }
 function downloadCsv(name, rows) {

@@ -138,5 +138,44 @@ internal static class SwapWalletEndpoints
             return EndpointHelpers.Json(200, c.SwapService.AdminCreditWallet(
                 id, body.AsLong("amount_vnd", 0), body.AsString("reason"), user, kind));
         });
+
+        app.MapPost("/api/admin/users/delete", async (HttpContext ctx, SmartSwapContainer c) =>
+        {
+            var user = EndpointHelpers.RequireAuth(ctx, c, UserRoles.Admin);
+            var body = await EndpointHelpers.ReadBodyAsync(ctx);
+            var ids = new List<long>();
+            if (body.TryGetValue("user_ids", out var raw) && raw is not null)
+            {
+                if (raw is System.Text.Json.JsonElement je && je.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    foreach (var el in je.EnumerateArray())
+                    {
+                        if (el.ValueKind == System.Text.Json.JsonValueKind.Number && el.TryGetInt64(out var n))
+                            ids.Add(n);
+                        else if (el.ValueKind == System.Text.Json.JsonValueKind.String && long.TryParse(el.GetString(), out var ns))
+                            ids.Add(ns);
+                    }
+                }
+                else if (raw is System.Collections.IEnumerable seq && raw is not string)
+                {
+                    foreach (var item in seq)
+                    {
+                        if (item is not null && long.TryParse(item.ToString(), out var n))
+                            ids.Add(n);
+                    }
+                }
+            }
+            var result = c.UserRepo.DeleteRiders(ids, user);
+            c.SseBroker.Publish("users", result);
+            return EndpointHelpers.Json(200, result);
+        });
+
+        app.MapDelete("/api/admin/users/{id:long}", (long id, HttpContext ctx, SmartSwapContainer c) =>
+        {
+            var user = EndpointHelpers.RequireAuth(ctx, c, UserRoles.Admin);
+            var result = c.UserRepo.DeleteRiders([id], user);
+            c.SseBroker.Publish("users", result);
+            return EndpointHelpers.Json(200, result);
+        });
     }
 }

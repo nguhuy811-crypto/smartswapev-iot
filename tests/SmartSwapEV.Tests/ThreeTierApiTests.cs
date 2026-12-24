@@ -218,6 +218,33 @@ public sealed class ThreeTierApiTests
         Assert.Equal("BANK_WITHDRAW", wdBody.GetProperty("transaction").GetProperty("payment_method").GetString());
         Assert.Equal(30000L, wdBody.GetProperty("wallet_balance_vnd").GetInt64());
 
+        // Bulk delete endpoint RBAC + cleanup verification
+        var (delRegSt, delRegBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/auth/register", new
+        {
+            full_name = "Khách Clone API",
+            phone = "0955112233",
+            email = "clone.api@demo.local",
+            password = "password1",
+            vehicle_plate = "29TEST-1122",
+            battery_uid = "BAT-DELAPI-01",
+        });
+        Assert.Equal(HttpStatusCode.Created, delRegSt);
+        var cloneUserId = delRegBody.GetProperty("user").GetProperty("id").GetInt64();
+
+        var (delDenySt, _) = await HttpJsonAsync(client, HttpMethod.Post, "/api/admin/users/delete", new { user_ids = new[] { cloneUserId } }, rtok);
+        Assert.Equal(HttpStatusCode.Forbidden, delDenySt);
+
+        var (delOkSt, delOkBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/admin/users/delete", new { user_ids = new[] { cloneUserId } }, atok);
+        Assert.Equal(HttpStatusCode.OK, delOkSt);
+        Assert.Equal(1, delOkBody.GetProperty("deleted_count").GetInt32());
+
+        var (_, ovAfterDel) = await HttpJsonAsync(client, HttpMethod.Get, "/api/admin/overview", token: atok);
+        foreach (var r in ovAfterDel.GetProperty("riders").EnumerateArray())
+            Assert.NotEqual(cloneUserId, r.GetProperty("id").GetInt64());
+
+        var (delLoginSt, _) = await HttpJsonAsync(client, HttpMethod.Post, "/api/auth/login", new { identifier = "0955112233", password = "password1" });
+        Assert.Equal(HttpStatusCode.Unauthorized, delLoginSt);
+
         // 3. Promos CRUD + Loyalty PUT/GET
         var (pCreSt, _) = await HttpJsonAsync(client, HttpMethod.Post, "/api/promos", new
         {

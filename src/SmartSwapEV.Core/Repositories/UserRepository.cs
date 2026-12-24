@@ -211,4 +211,122 @@ public sealed class UserRepository
             WHERE u.role = 'RIDER'
             ORDER BY u.id ASC
             """);
+
+    public Dictionary<string, object?> DeleteRiders(IReadOnlyList<long> userIds, IDictionary<string, object?> actor)
+    {
+        var ids = userIds.Where(id => id > 0).Distinct().ToList();
+        if (ids.Count == 0)
+            throw new AppException("Vui lòng chọn ít nhất 1 tài khoản để xóa", 400, "NO_USERS_SELECTED");
+
+        var now = CryptoHelper.UtcNowIso();
+        var deletedIds = new List<long>();
+        var deletedUsernames = new List<string>();
+        var returnedToStock = new List<string>();
+        var removedBatteries = new List<string>();
+
+        lock (_db.SyncRoot)
+        {
+            var targets = new List<Dictionary<string, object?>>();
+            foreach (var uid in ids)
+            {
+                var u = _db.QueryOne("SELECT id, username, full_name, role, phone FROM users WHERE id = @p0", uid);
+                if (u is null) continue;
+                if (u.AsString("role") != UserRoles.Rider || uid == actor.AsLong("id"))
+                    throw new AppException("Không thể xóa tài khoản quản trị viên", 400, "CANNOT_DELETE_ADMIN");
+                targets.Add(u);
+            }
+
+            if (targets.Count == 0)
+                throw new AppException("Không tìm thấy tài khoản khách hàng cần xóa", 404, "USER_NOT_FOUND");
+
+            _db.RunInTransaction(() =>
+            {
+                foreach (var u in targets)
+                {
+                    var uid = u.AsLong("id");
+
+                    // 1. Giải phóng các ngăn tủ đang được giữ chỗ bởi phiên đổi pin chưa hoàn tất của tài khoản này
+                    var activeSwaps = _db.QueryList(
+                        "SELECT id FROM swap_sessions WHERE user_id = @p0 AND state IN ('AWAITING_RETURN', 'DISPENSING')",
+                        uid);
+                    foreach (var sw in activeSwaps)
+                    {
+                        var swId = sw.AsLong("id");
+                        _db.Execute(
+                            """
+                            UPDATE slots
+                            SET status = CASE WHEN battery_id IS NOT NULL THEN 'READY' ELSE 'EMPTY' END,
+                                reserved_for_session_id = NULL,
+                                lock_engaged = 1,
+                                door_closed = 1,
+                                updated_at = @p0
+                            WHERE reserved_for_session_id = @p1
+                            """,
+                            now, swId);
+                    }
+
+                    // 2. Xử lý pin đang nằm trên xe của tài khoản bị xóa
+                    var heldBats = _db.QueryList(
+                        "SELECT id, battery_uid FROM batteries WHERE holder_user_id = @p0 AND holder_type = 'USER'",
+                        uid);
+                    foreach (var bat in heldBats)
+                    {
+                        var bid = bat.AsLong("id");
+                        var buid = bat.AsString("battery_uid");
+                        var inSlot = _db.QueryOne("SELECT 1 AS x FROM slots WHERE battery_id = @p0", bid) is not null;
+                        var inSwaps = _db.QueryOne(
+                            "SELECT 1 AS x FROM swap_sessions WHERE (dispensed_battery_id = @p0 OR returned_battery_id = @p0) AND (user_id != @p1 OR state = 'COMPLETED')",
+                            bid, uid) is not null;
+                        var isCoreSeed = buid.StartsWith("BAT-LFP-0", StringComparison.OrdinalIgnoreCase)
+                            && int.TryParse(buid["BAT-LFP-".Length..], out var num)
+                            && num is >= 1 and <= 12;
+
+                        if (inSlot || inSwaps || isCoreSeed)
+                        {
+                            _db.Execute(
+                                "UPDATE batteries SET holder_type = 'STOCK', holder_user_id = NULL, updated_at = @p0 WHERE id = @p1",
+                                now, bid);
+                            returnedToStock.Add(buid);
+                        }
+                        else
+                        {
+                            _db.Execute("DELETE FROM batteries WHERE id = @p0", bid);
+                            removedBatteries.Add(buid);
+                        }
+                    }
+
+                    // 3. Xóa tài khoản khách (CASCADE phiên đổi, giao dịch, đánh giá, vân tay, điểm thưởng; giữ lịch sử pin)
+                    _db.Execute("DELETE FROM users WHERE id = @p0 AND role = 'RIDER'", uid);
+                    deletedIds.Add(uid);
+                    deletedUsernames.Add(u.AsString("username"));
+                }
+
+                _db.Execute(
+                    """
+                    INSERT INTO audit_logs (actor_user_id, actor_username, action, target_type, target_id, detail_json, created_at)
+                    VALUES (@p0, @p1, 'ADMIN_DELETE_USERS', 'USER', @p2, @p3, @p4)
+                    """,
+                    actor.AsNullableLong("id"),
+                    actor.AsString("username", "ADMIN"),
+                    $"{deletedIds.Count} accounts",
+                    CryptoHelper.JsonSerialize(new Dictionary<string, object?>
+                    {
+                        ["deleted_count"] = deletedIds.Count,
+                        ["usernames"] = string.Join(", ", deletedUsernames.Take(5)),
+                        ["returned_to_stock"] = returnedToStock,
+                        ["removed_batteries"] = removedBatteries,
+                    }),
+                    now);
+            });
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["deleted_count"] = deletedIds.Count,
+            ["deleted_ids"] = deletedIds,
+            ["deleted_usernames"] = deletedUsernames,
+            ["returned_to_stock"] = returnedToStock,
+            ["removed_batteries"] = removedBatteries,
+        };
+    }
 }

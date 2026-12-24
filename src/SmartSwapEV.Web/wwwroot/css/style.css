@@ -1099,3 +1099,13 @@ textarea.input { resize: vertical; font-family: inherit; }
 .table-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .search-input { width: 240px !important; max-width: 100%; }
 .app.is-mobile .search-input { width: 100% !important; }
+
+.col-check { width: 36px; text-align: center !important; padding-left: 10px !important; padding-right: 6px !important; }
+.row-check { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; vertical-align: middle; margin: 0; }
+tbody tr.row-selected { background: var(--primary-soft); }
+.cust-bulk-bar {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; margin-bottom: 12px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.row-actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
