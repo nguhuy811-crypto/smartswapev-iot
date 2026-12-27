@@ -229,6 +229,10 @@ async function refreshCore({ render = true } = {}) {
       const done = state.swaps.find((s) => s.session_code === prevSwap.session_code && s.state === "COMPLETED");
       if (done) showReceipt(done);
     }
+    if (prevSwap && prevSwap.state === "AWAITING_RETURN" && !state.activeSwap && !isAdmin()) {
+      const rej = state.swaps.find((s) => s.session_code === prevSwap.session_code && s.state === "REJECTED");
+      if (rej && state.lastRejectedCode !== rej.session_code) showRejectedModal(rej);
+    }
   } catch (e) {
     console.warn("refreshCore", e);
   } finally {
@@ -300,8 +304,18 @@ function handleSwapEvent(ev) {
   try {
     const s = JSON.parse(ev.data).data;
     if (!s || !state.user || (s.user_id !== state.user.id && !isAdmin())) return;
-    const msg = { AWAITING_RETURN: `Đã mở Ngăn #${s.return_slot_number} — hãy đặt pin cũ vào`, DISPENSING: `BMS đạt chuẩn — lấy pin đầy ở Ngăn #${s.dispense_slot_number}`, COMPLETED: `Đổi pin xong, đã thanh toán ${fmtVnd(s.fee_vnd)}`, CANCELLED: "Phiên đổi pin đã hủy" }[s.state];
-    if (msg) { toast(msg, s.state === "CANCELLED" ? "info" : "success"); pushNotif({ type: "success", title: `Phiên ${s.session_code}`, body: msg }); }
+    const msg = {
+      AWAITING_RETURN: `Đã mở Ngăn #${s.return_slot_number} — hãy đặt pin cũ vào`,
+      DISPENSING: `BMS đạt chuẩn — lấy pin đầy ở Ngăn #${s.dispense_slot_number}`,
+      COMPLETED: `Đổi pin xong, đã thanh toán ${fmtVnd(s.fee_vnd)}`,
+      REJECTED: `Pin cũ không đạt BMS (${s.rejection_reason || "lỗi BMS"}) — trả lại pin & hoàn tiền 100%`,
+      CANCELLED: "Phiên đổi pin đã hủy",
+    }[s.state];
+    if (msg) {
+      const kind = s.state === "REJECTED" ? "error" : s.state === "CANCELLED" ? "info" : "success";
+      toast(msg, kind, s.state === "REJECTED" ? 6000 : 3500);
+      pushNotif({ type: s.state === "REJECTED" ? "danger" : "success", title: `Phiên ${s.session_code}`, body: msg });
+    }
   } catch (_) {}
 }
 function beep() {
@@ -1094,7 +1108,7 @@ PAGES.swap = () => {
     ${blocked ? `<div class="hint-box warn">${blockMsg}</div>` : ""}
     <div class="ctl-grid mt"><button class="btn btn-ghost btn-lg" ${b && !state.swapBusy ? "" : "disabled"} onclick="genQr()">${icon("qr")} ${state.qr ? "Tạo mã mới" : "Tạo mã QR"}</button>
       <button class="btn btn-primary btn-lg" ${b && !sw && !blocked && !state.swapBusy ? "" : "disabled"} onclick="startSwap('QR')">${icon("bolt")} Quét &amp; bắt đầu</button></div>
-    <p class="small muted" style="margin:10px 0 0">${window.__DEMO__ ? "Bấm <b>Quét &amp; bắt đầu</b> để đổi pin." : `Hoặc quẹt thẻ RFID <b>${esc(state.user.rfid_uid || "—")}</b> tại <a href="/sim/" target="_blank" style="color:var(--primary)">Bàn mô phỏng tủ (/sim/)</a>.`}</p></div>`;
+    <p class="small muted" style="margin:10px 0 0">${window.__DEMO__ ? "Bấm <b>Quét &amp; bắt đầu</b> để đổi pin." : `Hoặc quẹt thẻ RFID <b>${esc(state.user.rfid_uid || "—")}</b> trên <a href="https://wokwi.com/projects/484569112219097089" target="_blank" rel="noopener" style="color:var(--primary)">Mạch Wokwi ESP32</a> hoặc <a href="/sim/" target="_blank" style="color:var(--primary)">Bàn mô phỏng (/sim/)</a>.`}</p></div>`;
 
   const progress = `<div class="card"><div class="card-head"><h3>Tiến trình</h3>${sw ? badge(sw.state) : '<span class="badge b-gray">Chưa có phiên</span>'}</div>
     <div class="stepper">${SWAP_STEPS.map(([t, d], i) => `<div class="step ${i < active ? "done" : i === active ? "active" : ""}"><div class="s-dot">${i < active ? icon("check") : i + 1}</div><div><b>${t}</b><span>${d}</span></div></div>`).join("")}</div>
@@ -1145,6 +1159,10 @@ async function startSwap() {
   finally { state.swapBusy = false; renderPage(); }
 }
 function showRejectedModal(sw) {
+  if (sw && sw.session_code) {
+    if (state.lastRejectedCode === sw.session_code && $("modalRoot").innerHTML) return;
+    state.lastRejectedCode = sw.session_code;
+  }
   openModal(`<div class="modal-center"><div class="success-ic" style="background:var(--danger);color:#fff">${icon("alert")}</div>
     <h3>Pin trả lại không đạt yêu cầu</h3>
     <p class="muted" style="font-size:13.5px;line-height:1.55;margin-bottom:14px">Hệ thống BMS phát hiện <b>${esc(sw.rejection_reason || "pin lỗi")}</b> trên pin <b>${esc(sw.returned_battery_uid || "")}</b>.</p>
@@ -1458,7 +1476,7 @@ PAGES.safety = () => {
   } else if (tab === "control") {
     bodyHtml = `<input type="hidden" id="adStation" value="${esc(st.station_code)}"><input type="hidden" id="adSlot" value="${selSlot}">
       <div class="grid-2">
-        <div class="card"><div class="card-head"><div><h3>Điều khiển ${esc(st.station_code)}</h3><div class="sub">Chọn ngăn bên dưới rồi bấm lệnh thao tác</div></div>${badge(st.status)}</div>
+        <div class="card"><div class="card-head"><div><h3>Điều khiển ${esc(st.station_code)}</h3><div class="sub">Chọn ngăn bên dưới rồi bấm lệnh thao tác</div></div><div class="row" style="gap:8px;align-items:center"><a class="btn btn-sm btn-ghost" href="https://wokwi.com/projects/484569112219097089" target="_blank" rel="noopener">Mạch Wokwi</a><a class="btn btn-sm btn-ghost" href="/sim/" target="_blank" rel="noopener">Mở Bàn Phần cứng (/sim)</a>${badge(st.status)}</div></div>
           <div class="actuator-strip">
             <span class="badge b-blue">Dòng sạc: <b>${Number(st.max_charge_current_a || 14).toFixed(1)}A</b></span>
             <span class="badge ${buzzerOn ? "b-red" : "b-gray"}">Còi tủ: ${buzzerOn ? "Đang kêu" : "Tắt"}</span>
@@ -1517,7 +1535,7 @@ PAGES.safety = () => {
   } else if (tab === "scenarios") {
     bodyHtml = `<div class="stack">
       <div class="card"><div class="card-head"><div><h3>Mô phỏng phần cứng (Kiểm thử / Demo)</h3><div class="sub">Áp dụng trên trạm <b>${esc(st.station_code)}</b> để kiểm tra phản ứng cảnh báo</div></div>
-        <div class="demo-sim"><button class="btn btn-sm btn-danger" onclick="demoSim('thermal_runaway')">${icon("siren")} Cháy pin</button><button class="btn btn-sm btn-warn" onclick="demoSim('bms_fault')">${icon("alert")} Lệch cell</button><button class="btn btn-sm btn-ghost" onclick="demoSim('wifi_loss')">Mất mạng</button><button class="btn btn-sm btn-soft" onclick="demoSim('normal')">${icon("check")} Về bình thường</button></div></div>
+        <div class="demo-sim"><a class="btn btn-sm btn-ghost" href="https://wokwi.com/projects/484569112219097089" target="_blank" rel="noopener">Mạch Wokwi</a><a class="btn btn-sm btn-ghost" href="/sim/" target="_blank" rel="noopener">Mở Bàn Phần cứng (/sim)</a><button class="btn btn-sm btn-danger" onclick="demoSim('thermal_runaway')">${icon("siren")} Cháy pin</button><button class="btn btn-sm btn-warn" onclick="demoSim('bms_fault')">${icon("alert")} Lệch cell</button><button class="btn btn-sm btn-ghost" onclick="demoSim('wifi_loss')">Mất mạng</button><button class="btn btn-sm btn-soft" onclick="demoSim('normal')">${icon("check")} Về bình thường</button></div></div>
       </div>
       <div class="card"><div class="card-head"><div><h3>Quy trình xử lý sự cố chuẩn</h3><div class="sub">Chọn kịch bản để hệ thống tự động thực hiện hoặc xem từng bước hướng dẫn</div></div></div>
         <div class="scn-grid">${SAFETY_SCENARIOS.map((sc) => `<div class="scn-card L${sc.lvl} ${sc.id === "runaway" ? "worst" : ""}">

@@ -15,10 +15,12 @@ internal static class StreamHealthEndpoints
         <ul>
           <li><code>GET /api/health</code> — Trạng thái server, runtime &amp; số thuê bao SSE</li>
           <li><code>GET /api/stream</code> — Server-Sent Events thời gian thực</li>
-          <li><code>POST /api/auth/login</code>, <code>/api/auth/guest</code>, <code>/api/auth/register</code>, <code>GET /api/auth/me</code></li>
+          <li><code>POST /api/auth/login</code>, <code>/api/auth/register</code>, <code>GET /api/auth/me</code></li>
           <li><code>GET /api/stations</code>, <code>GET /api/batteries</code>, <code>GET /api/alerts</code>, <code>GET /api/rules</code></li>
           <li><code>POST /api/swaps/initiate</code>, <code>/return</code>, <code>/dispense</code>, <code>/cancel</code></li>
+          <li><code>POST /api/wallet/topup</code>, <code>/api/wallet/withdraw</code>, <code>POST /api/admin/users/delete</code></li>
           <li><code>GET/POST/DELETE /api/promos</code>, <code>GET/PUT /api/loyalty/me</code>, <code>GET/POST /api/feedback</code>, <code>GET /api/feedback/me</code></li>
+          <li><code>POST /api/iot/telemetry</code>, <code>/rfid-tap</code>, <code>/swap-event</code>, <code>/local-reset</code> (Wokwi: <a href="https://wokwi.com/projects/484569112219097089" target="_blank" rel="noopener">ESP32 #484569112219097089</a>)</li>
           <li><code>POST /api/admin/sim</code>, <code>GET /sim/</code> (Bàn phần cứng Tầng 1)</li>
         </ul></body></html>
         """;

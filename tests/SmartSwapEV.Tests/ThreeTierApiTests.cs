@@ -327,4 +327,123 @@ public sealed class ThreeTierApiTests
         var line1 = await reader.ReadLineAsync(cts.Token);
         Assert.Equal("event: connected", line1);
     }
+
+    [Fact]
+    public async Task HardwareWorkbenchSwitchesSensorsIotAuthAndRecoveryWork()
+    {
+        using var factory = new SmartSwapWebFactory();
+        using var client = factory.CreateClient();
+
+        var atok = await LoginTokenAsync(client, "admin@gmail.com", "admin");
+
+        // 1. /api/iot/commands/{id}/ack requires valid X-Station-Key
+        var (ctlSt, ctlBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/stations/STN-HUST-01/control", new
+        {
+            action = "SET_FAN",
+            fan_on = true,
+        }, atok);
+        Assert.Equal(HttpStatusCode.OK, ctlSt);
+        var cmdId = ctlBody.GetProperty("command").GetProperty("id").GetInt64();
+
+        var (ackFailSt, _) = await HttpJsonAsync(client, HttpMethod.Post, $"/api/iot/commands/{cmdId}/ack", new { status = "ACKED" });
+        Assert.Equal(HttpStatusCode.Unauthorized, ackFailSt);
+
+        var (ackOkSt, ackOkBody) = await HttpJsonAsync(client, HttpMethod.Post, $"/api/iot/commands/{cmdId}/ack", new { status = "ACKED" }, stationKey: "KEY-HUST-01");
+        Assert.Equal(HttpStatusCode.OK, ackOkSt);
+        Assert.Equal("ACKED", ackOkBody.GetProperty("command").GetProperty("status").GetString());
+
+        // 2. Offline WiFi switch + sensor override triggers local Edge Fail-Safe autonomously
+        var (wifiOffSt, wifiOffBody) = await HttpJsonAsync(client, HttpMethod.Post, "/sim/switch", new
+        {
+            station_code = "STN-HUST-01",
+            switch_type = "wifi",
+            value = false,
+        });
+        Assert.Equal(HttpStatusCode.OK, wifiOffSt);
+        Assert.False(wifiOffBody.GetProperty("station").GetProperty("wifi_connected").GetBoolean());
+
+        var (sensSt, sensBody) = await HttpJsonAsync(client, HttpMethod.Post, "/sim/sensors", new
+        {
+            station_code = "STN-HUST-01",
+            cabinet_temp_c = 66.0,
+            smoke_ppm = 450.0,
+            slot_number = 4,
+            slot_temp_c = 68.0,
+        });
+        Assert.Equal(HttpStatusCode.OK, sensSt);
+        var stOffline = sensBody.GetProperty("station");
+        Assert.True(stOffline.GetProperty("edge_failsafe_active").GetBoolean());
+        Assert.True(stOffline.GetProperty("fan_on").GetBoolean());
+        Assert.True(stOffline.GetProperty("fire_suppression_on").GetBoolean());
+        Assert.True(stOffline.GetProperty("buzzer_on").GetBoolean());
+        foreach (var sl in stOffline.GetProperty("slots").EnumerateArray())
+            Assert.False(sl.GetProperty("charger_on").GetBoolean());
+
+        // 3. Reconnect WiFi syncs EMERGENCY to Tier 2, then /sim/scenario normal recovers both Tier 1 & Tier 2
+        var (wifiOnSt, _) = await HttpJsonAsync(client, HttpMethod.Post, "/sim/switch", new
+        {
+            station_code = "STN-HUST-01",
+            switch_type = "wifi",
+            value = true,
+        });
+        Assert.Equal(HttpStatusCode.OK, wifiOnSt);
+
+        var (_, apiEmg) = await HttpJsonAsync(client, HttpMethod.Get, "/api/stations/STN-HUST-01");
+        Assert.Equal("EMERGENCY", apiEmg.GetProperty("station").GetProperty("status").GetString());
+
+        var (normSt, _) = await HttpJsonAsync(client, HttpMethod.Post, "/sim/scenario", new
+        {
+            station_code = "STN-HUST-01",
+            scenario = "normal",
+        });
+        Assert.Equal(HttpStatusCode.OK, normSt);
+
+        var (_, apiNorm) = await HttpJsonAsync(client, HttpMethod.Get, "/api/stations/STN-HUST-01");
+        Assert.Equal("ONLINE", apiNorm.GetProperty("station").GetProperty("status").GetString());
+        foreach (var sl in apiNorm.GetProperty("station").GetProperty("slots").EnumerateArray())
+        {
+            var sst = sl.GetProperty("status").GetString();
+            Assert.NotEqual("FAULT", sst);
+            Assert.NotEqual("QUARANTINE", sst);
+        }
+
+        var (_, alResp) = await HttpJsonAsync(client, HttpMethod.Get, "/api/alerts", token: atok);
+        foreach (var al in alResp.GetProperty("alerts").EnumerateArray())
+        {
+            if (al.GetProperty("station_code").GetString() == "STN-HUST-01")
+                Assert.Equal("RESOLVED", al.GetProperty("status").GetString());
+        }
+
+        // 4. External hardware telemetry takeover & /api/iot/local-reset
+        var (extSt, _) = await HttpJsonAsync(client, HttpMethod.Post, "/api/iot/telemetry", new
+        {
+            station_code = "STN-CG-02",
+            cabinet_temp_c = 31.5,
+            smoke_ppm = 18.0,
+        }, stationKey: "KEY-CG-02");
+        Assert.Equal(HttpStatusCode.OK, extSt);
+
+        var (simSt, simBody) = await HttpJsonAsync(client, HttpMethod.Get, "/sim/state");
+        Assert.Equal(HttpStatusCode.OK, simSt);
+        var cgSim = simBody.GetProperty("stations").EnumerateArray().First(s => s.GetProperty("station_code").GetString() == "STN-CG-02");
+        Assert.True(cgSim.GetProperty("external_hardware_active").GetBoolean());
+        Assert.Equal(31.5, cgSim.GetProperty("cabinet_temp_c").GetDouble(), 1);
+
+        var (locResSt, locResBody) = await HttpJsonAsync(client, HttpMethod.Post, "/api/iot/local-reset", new
+        {
+            station_code = "STN-CG-02",
+        }, stationKey: "KEY-CG-02");
+        Assert.Equal(HttpStatusCode.OK, locResSt);
+        Assert.Equal("ONLINE", locResBody.GetProperty("station").GetProperty("status").GetString());
+
+        // 5. HardwareSimCluster.HydrateFromStations preserves DB state cleanly
+        var container = factory.Services.GetRequiredService<SmartSwapContainer>();
+        var cluster = factory.Services.GetRequiredService<HardwareSimCluster>();
+        container.StationRepo.UpdateSlot(
+            container.StationRepo.GetSlot(1, 1)!.AsLong("id"),
+            new Dictionary<string, object?> { ["status"] = SlotStatuses.Empty, ["battery_id"] = null, ["charger_on"] = false });
+        cluster.HydrateFromStations(container.StationRepo.ListStations());
+        Assert.Equal("EMPTY", cluster.Stations["STN-HUST-01"].Slots[1].AsString("status"));
+        Assert.Null(cluster.Stations["STN-HUST-01"].Slots[1]["battery_uid"]);
+    }
 }

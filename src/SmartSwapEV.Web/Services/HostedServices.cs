@@ -93,7 +93,7 @@ public sealed class HardwareSimHostedService : BackgroundService
         {
             try
             {
-                _cluster.TickOnce();
+                _cluster.TickOnce(_container.IoTService.IsExternalHardwareActive);
             }
             catch { /* keep sim loop resilient */ }
 

@@ -56,10 +56,10 @@ public sealed class StationSlotRepository
         }
     }
 
-    public Dictionary<string, object?>? GetStationById(long stationId)
+    public Dictionary<string, object?>? GetStationById(long stationId, bool includeSecret = false)
     {
         var st = _db.QueryOne("SELECT * FROM stations WHERE id = @p0", stationId);
-        st?.Remove("api_key");
+        if (!includeSecret) st?.Remove("api_key");
         return st;
     }
 

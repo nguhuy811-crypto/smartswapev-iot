@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using SmartSwapEV.Core.Config;
 using SmartSwapEV.Core.Database;
 using SmartSwapEV.Core.Domain;
@@ -111,6 +112,9 @@ public sealed class IoTService
     private readonly BmsSafetyEngine _bmsEngine;
     private readonly SwapPaymentService _swapService;
     private readonly SseBroker _sseBroker;
+    private readonly ConcurrentDictionary<string, DateTime> _externalHardwareLastSeen = new(StringComparer.Ordinal);
+
+    public const int ExternalHardwareLeaseSeconds = 12;
 
     public IoTService(
         SqliteDatabase db,
@@ -143,10 +147,26 @@ public sealed class IoTService
         return station;
     }
 
+    public bool IsExternalHardwareActive(string stationCode) =>
+        _externalHardwareLastSeen.TryGetValue(stationCode, out var ts)
+        && (DateTime.UtcNow - ts).TotalSeconds <= ExternalHardwareLeaseSeconds;
+
+    public string? GetExternalHardwareLastSeenIso(string stationCode) =>
+        _externalHardwareLastSeen.TryGetValue(stationCode, out var ts)
+            ? ts.ToString("yyyy-MM-ddTHH:mm:ssZ")
+            : null;
+
     public Dictionary<string, object?> IngestTelemetry(
-        string stationCode, string apiKey, IDictionary<string, object?> payload, IReadOnlyList<IDictionary<string, object?>>? slotReportsInput = null)
+        string stationCode,
+        string apiKey,
+        IDictionary<string, object?> payload,
+        IReadOnlyList<IDictionary<string, object?>>? slotReportsInput = null,
+        bool isExternalHardware = false)
     {
         var station = AuthenticateStation(stationCode, apiKey);
+        if (isExternalHardware)
+            _externalHardwareLastSeen[stationCode] = DateTime.UtcNow;
+
         var stationId = station.AsLong("id");
         var now = CryptoHelper.UtcNowIso();
 
@@ -181,12 +201,32 @@ public sealed class IoTService
                     .Where(c => c.AsString("command_type") == CommandTypes.RepairSlot && c.AsNullableLong("slot_number").HasValue)
                     .Select(c => (int)c.AsLong("slot_number"))
                     .ToHashSet();
+                var pendingLockSlots = pendingBefore
+                    .Where(c => c.AsString("command_type") is CommandTypes.UnlockSlot or CommandTypes.LockSlot && c.AsNullableLong("slot_number").HasValue)
+                    .Select(c => (int)c.AsLong("slot_number"))
+                    .ToHashSet();
+                var pendingChargerSlots = pendingBefore
+                    .Where(c => c.AsString("command_type") == CommandTypes.SetCharger && c.AsNullableLong("slot_number").HasValue)
+                    .Select(c => (int)c.AsLong("slot_number"))
+                    .ToHashSet();
+                var pendingCutAllChargers = pendingBefore
+                    .Any(c => c.AsString("command_type") == CommandTypes.SetCharger
+                        && c.TryGetValue("payload", out var pObj)
+                        && pObj is IDictionary<string, object?> pd
+                        && pd.AsBool("all_slots"));
+                var pendingQuarantineSlots = pendingBefore
+                    .Where(c => c.AsString("command_type") == CommandTypes.QuarantineSlot && c.AsNullableLong("slot_number").HasValue)
+                    .Select(c => (int)c.AsLong("slot_number"))
+                    .ToHashSet();
 
                 var evalSlotReports = slotReports
                     .Where(sr => !pendingRepairSlots.Contains((int)sr.AsLong("slot_number")))
                     .ToList();
 
                 var curStStatus = station.AsString("status");
+                if (curStStatus == StationStatuses.Offline)
+                    _alertCmdRepo.ResolveAlertsByType(stationId, "STATION_OFFLINE");
+
                 string newStatus;
                 if (curStStatus == StationStatuses.Emergency || fireSuppressionOn)
                     newStatus = StationStatuses.Emergency;
@@ -206,6 +246,7 @@ public sealed class IoTService
                     lastSeenAt: now);
 
                 var rule = _stationRepo.GetSafetyRule(stationId)!;
+                var minSocReady = rule.AsDouble("min_soc_ready", 80.0);
                 var maxSlotTemp = cabinetTempC;
 
                 foreach (var sr in evalSlotReports)
@@ -216,16 +257,24 @@ public sealed class IoTService
 
                     var slotTemp = sr.ContainsKey("slot_temp_c") ? sr.AsDouble("slot_temp_c") : cabinetTempC;
                     if (slotTemp > maxSlotTemp) maxSlotTemp = slotTemp;
-                    var lockEngaged = sr.ContainsKey("lock_engaged") ? sr.AsBool("lock_engaged") : slot.AsBool("lock_engaged");
-                    var doorClosed = sr.ContainsKey("door_closed") ? sr.AsBool("door_closed") : slot.AsBool("door_closed");
-                    var chargerOn = sr.ContainsKey("charger_on") ? sr.AsBool("charger_on") : slot.AsBool("charger_on");
+                    var lockEngaged = pendingLockSlots.Contains(slotNum)
+                        ? slot.AsBool("lock_engaged")
+                        : (sr.ContainsKey("lock_engaged") ? sr.AsBool("lock_engaged") : slot.AsBool("lock_engaged"));
+                    var doorClosed = pendingLockSlots.Contains(slotNum)
+                        ? slot.AsBool("door_closed")
+                        : (sr.ContainsKey("door_closed") ? sr.AsBool("door_closed") : slot.AsBool("door_closed"));
+                    var chargerOn = (pendingCutAllChargers || pendingChargerSlots.Contains(slotNum) || pendingQuarantineSlots.Contains(slotNum))
+                        ? slot.AsBool("charger_on")
+                        : (sr.ContainsKey("charger_on") ? sr.AsBool("charger_on") : slot.AsBool("charger_on"));
 
                     var batId = slot.AsNullableLong("battery_id");
                     var slotStatus = slot.AsString("status");
-                    if (batId.HasValue && slotStatus is not (SlotStatuses.Reserved or SlotStatuses.Fault or SlotStatuses.Quarantine))
+                    if (!pendingQuarantineSlots.Contains(slotNum)
+                        && batId.HasValue
+                        && slotStatus is not (SlotStatuses.Reserved or SlotStatuses.Fault or SlotStatuses.Quarantine))
                     {
                         var soc = sr.AsDouble("soc", 80.0);
-                        slotStatus = soc >= 90.0 ? SlotStatuses.Ready : SlotStatuses.Charging;
+                        slotStatus = soc >= minSocReady ? SlotStatuses.Ready : SlotStatuses.Charging;
                     }
 
                     _stationRepo.UpdateSlot(slot.AsLong("id"), new Dictionary<string, object?>
@@ -266,7 +315,7 @@ public sealed class IoTService
                 _bmsEngine.EvaluateStationTelemetry(station, rule, cabinetTempC, smokePpm, evalSlotReports);
 
                 updatedStation = _stationRepo.GetStationByCode(stationCode)!;
-                pendingCommands = _alertCmdRepo.listPendingCommands_OrFallback(stationId);
+                pendingCommands = _alertCmdRepo.ListPendingCommands(stationId);
                 activeSwap = _swapRepo.GetActiveSwapForStation(stationId);
             }
         }
@@ -305,6 +354,34 @@ public sealed class IoTService
             ?? throw new AppException($"Không tìm thấy lệnh #{commandId}", 404, "COMMAND_NOT_FOUND");
         _sseBroker.Publish("command", cmd);
         return cmd;
+    }
+
+    public Dictionary<string, object?> AckCommandForStation(
+        long commandId, string? stationCode, string apiKey, string status = "ACKED", string detail = "")
+    {
+        var existing = _alertCmdRepo.GetCommandById(commandId)
+            ?? throw new AppException($"Không tìm thấy lệnh #{commandId}", 404, "COMMAND_NOT_FOUND");
+        var station = _stationRepo.GetStationById(existing.AsLong("station_id"), includeSecret: true)
+            ?? throw new AppException("Trạm điều khiển lệnh không tồn tại", 404, "STATION_NOT_FOUND");
+        if (string.IsNullOrEmpty(apiKey) || apiKey != station.AsString("api_key"))
+            throw new AppException("Xác thực API Key của tủ phần cứng thất bại", 401, "INVALID_STATION_KEY");
+        if (!string.IsNullOrWhiteSpace(stationCode)
+            && !string.Equals(stationCode.Trim(), station.AsString("station_code"), StringComparison.Ordinal))
+            throw new AppException("Mã trạm không khớp với lệnh điều khiển", 401, "INVALID_STATION_KEY");
+
+        return AckCommand(commandId, status, detail);
+    }
+
+    public Dictionary<string, object?> HandleLocalHardwareReset(
+        string stationCode, string apiKey, string actorName = "ESP32_LOCAL_RESET")
+    {
+        AuthenticateStation(stationCode, apiKey);
+        var res = AdminControlStation(
+            stationCode,
+            new Dictionary<string, object?> { ["id"] = null, ["username"] = actorName, ["role"] = UserRoles.Admin },
+            new Dictionary<string, object?> { ["action"] = CommandTypes.ResetAlarm });
+        _alertCmdRepo.AddAuditLog("HW_LOCAL_RESET", "STATION", stationCode, new Dictionary<string, object?> { ["source"] = actorName }, null, actorName);
+        return res;
     }
 
     public Dictionary<string, object?> HandleRfidTap(string stationCode, string apiKey, string rfidUid)
@@ -485,6 +562,14 @@ public sealed class IoTService
                     fanOn: active,
                     fireSuppressionOn: active,
                     buzzerOn: active);
+                if (active)
+                {
+                    foreach (var s in _stationRepo.ListSlotsForStation(stationId))
+                    {
+                        if (s.AsBool("charger_on"))
+                            _stationRepo.UpdateSlot(s.AsLong("id"), new Dictionary<string, object?> { ["charger_on"] = false });
+                    }
+                }
                 cmd = _alertCmdRepo.CreateCommand(stationId, CommandTypes.TriggerFireSuppression, null, new Dictionary<string, object?> { ["active"] = active }, actorName);
             }
             else if (action == CommandTypes.ResetAlarm)
@@ -496,8 +581,11 @@ public sealed class IoTService
                     smokePpm: 16.0,
                     fanOn: false,
                     fireSuppressionOn: false,
-                    buzzerOn: false);
+                    buzzerOn: false,
+                    maxChargeCurrentA: 14.0);
 
+                var rule = _stationRepo.GetSafetyRule(stationId);
+                var minSocReady = rule?.AsDouble("min_soc_ready", 80.0) ?? 80.0;
                 var hasActiveSwap = _swapRepo.GetActiveSwapForStation(stationId) is not null;
                 foreach (var s in _stationRepo.ListSlotsForStation(stationId))
                 {
@@ -517,7 +605,7 @@ public sealed class IoTService
                         });
                         if (curStatus is SlotStatuses.Quarantine or SlotStatuses.Fault || (curStatus == SlotStatuses.Reserved && !hasActiveSwap))
                         {
-                            var restored = bat is not null && bat.AsDouble("soc") >= 80 ? SlotStatuses.Ready : SlotStatuses.Charging;
+                            var restored = bat is not null && bat.AsDouble("soc") >= minSocReady ? SlotStatuses.Ready : SlotStatuses.Charging;
                             _stationRepo.UpdateSlot(sid, new Dictionary<string, object?> { ["status"] = restored, ["slot_temp_c"] = 29.0, ["lock_engaged"] = true, ["door_closed"] = true, ["reserved_for_session_id"] = null });
                         }
                         else
@@ -689,10 +777,4 @@ public sealed class IoTService
             }
         }
     }
-}
-
-internal static class AlertRepoCompatExtensions
-{
-    public static List<Dictionary<string, object?>> listPendingCommands_OrFallback(this AlertCommandRepository repo, long stationId) =>
-        repo.ListPendingCommands(stationId);
 }

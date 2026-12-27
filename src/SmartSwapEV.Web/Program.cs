@@ -27,8 +27,9 @@ builder.Services.AddHostedService<HardwareSimHostedService>();
 
 var app = builder.Build();
 
-// Ensure SQLite DB + seed exist cleanly on boot
-_ = app.Services.GetRequiredService<SmartSwapContainer>();
+// Ensure SQLite DB + seed exist cleanly on boot and hydrate simulator with persisted slot states
+var bootContainer = app.Services.GetRequiredService<SmartSwapContainer>();
+app.Services.GetRequiredService<HardwareSimCluster>().HydrateFromStations(bootContainer.StationRepo.ListStations());
 
 // Unified CORS headers, OPTIONS preflight, and domain AppException -> JSON error handling
 app.Use(async (ctx, next) =>

@@ -480,4 +480,99 @@ public sealed class ServiceUnitTests : IDisposable
         // Reserved slots from deleted active swap are freed immediately
         Assert.Equal(0L, _app.Db.QueryScalar<long>("SELECT COUNT(*) FROM slots WHERE status = 'RESERVED'"));
     }
+
+    [Fact]
+    public void HardwareSafetyDedupOfflineAutoResolveFireCutoffAndLocalResetWork()
+    {
+        var admin = _app.UserRepo.GetByUsername("admin")!;
+        var stBefore = _app.StationRepo.GetStationByCode("STN-CG-02")!;
+        var stId = stBefore.AsLong("id");
+
+        // 1. 8 consecutive hot telemetry ticks must NOT flood duplicate PENDING safety commands
+        for (var i = 0; i < 8; i++)
+        {
+            _app.IoTService.IngestTelemetry("STN-CG-02", "KEY-CG-02", new Dictionary<string, object?>
+            {
+                ["cabinet_temp_c"] = 65.0,
+                ["smoke_ppm"] = 440.0,
+            }, new List<IDictionary<string, object?>>
+            {
+                new Dictionary<string, object?> { ["slot_number"] = 3, ["slot_temp_c"] = 66.0, ["soc"] = 78.0, ["soh"] = 95.0, ["charger_on"] = true },
+                new Dictionary<string, object?> { ["slot_number"] = 4, ["slot_temp_c"] = 67.0, ["soc"] = 68.0, ["soh"] = 94.0, ["charger_on"] = true },
+            });
+        }
+        var pendingAfter8 = _app.AlertCmdRepo.ListPendingCommands(stId);
+        Assert.InRange(pendingAfter8.Count, 1, 5);
+
+        // Even after hardware ACKs those commands, steady hot telemetry reporting safe charger_on=false produces 0 duplicate commands
+        foreach (var c in pendingAfter8)
+            _app.IoTService.AckCommand(c.AsLong("id"));
+        for (var i = 0; i < 4; i++)
+        {
+            _app.IoTService.IngestTelemetry("STN-CG-02", "KEY-CG-02", new Dictionary<string, object?>
+            {
+                ["cabinet_temp_c"] = 65.0,
+                ["smoke_ppm"] = 440.0,
+                ["fan_on"] = true,
+                ["fire_suppression_on"] = true,
+                ["buzzer_on"] = true,
+            }, new List<IDictionary<string, object?>>
+            {
+                new Dictionary<string, object?> { ["slot_number"] = 3, ["slot_temp_c"] = 66.0, ["soc"] = 78.0, ["soh"] = 95.0, ["charger_on"] = false },
+                new Dictionary<string, object?> { ["slot_number"] = 4, ["slot_temp_c"] = 67.0, ["soc"] = 68.0, ["soh"] = 94.0, ["charger_on"] = false },
+            });
+        }
+        Assert.Empty(_app.AlertCmdRepo.ListPendingCommands(stId));
+
+        // 2. Local hardware reset rejects invalid station key, restores ONLINE & 14A, and logs HW_LOCAL_RESET
+        var badReset = Assert.Throws<AppException>(() =>
+            _app.IoTService.HandleLocalHardwareReset("STN-CG-02", "WRONG-KEY"));
+        Assert.Equal("INVALID_STATION_KEY", badReset.Code);
+
+        var resetRes = _app.IoTService.HandleLocalHardwareReset("STN-CG-02", "KEY-CG-02");
+        var resetSt = (IDictionary<string, object?>)resetRes["station"]!;
+        Assert.Equal("ONLINE", resetSt.AsString("status"));
+        Assert.Equal(14.0, resetSt.AsDouble("max_charge_current_a"));
+        Assert.DoesNotContain((List<Dictionary<string, object?>>)resetSt["slots"]!, s => s.AsString("status") is "FAULT" or "QUARANTINE");
+        Assert.DoesNotContain(_app.AlertCmdRepo.ListAlerts(), a => a.AsString("station_code") == "STN-CG-02" && a.AsString("status") != "RESOLVED");
+        Assert.Contains(_app.AlertCmdRepo.ListAuditLogs(20), l => l.AsString("action") == "HW_LOCAL_RESET" && l.AsString("target_id") == "STN-CG-02");
+
+        // 3. AckCommandForStation enforces station API key
+        var fanRes = _app.IoTService.AdminControlStation("STN-CG-02", admin, new Dictionary<string, object?>
+        {
+            ["action"] = CommandTypes.SetFan,
+            ["fan_on"] = false,
+        });
+        var fanCmdId = ((IDictionary<string, object?>)fanRes["command"]!).AsLong("id");
+        var ackDeny = Assert.Throws<AppException>(() =>
+            _app.IoTService.AckCommandForStation(fanCmdId, "STN-CG-02", "BAD-KEY"));
+        Assert.Equal("INVALID_STATION_KEY", ackDeny.Code);
+        var ackOk = _app.IoTService.AckCommandForStation(fanCmdId, "STN-CG-02", "KEY-CG-02");
+        Assert.Equal("ACKED", ackOk.AsString("status"));
+
+        // 4. TRIGGER_FIRE_SUPPRESSION cuts charger_on=false on ALL slots immediately in DB
+        var fireRes = _app.IoTService.AdminControlStation("STN-HUST-01", admin, new Dictionary<string, object?>
+        {
+            ["action"] = CommandTypes.TriggerFireSuppression,
+            ["active"] = true,
+        });
+        var fireSt = (IDictionary<string, object?>)fireRes["station"]!;
+        Assert.Equal("EMERGENCY", fireSt.AsString("status"));
+        Assert.All((List<Dictionary<string, object?>>)fireSt["slots"]!, s => Assert.False(s.AsBool("charger_on")));
+
+        // 5. STATION_OFFLINE alert auto-resolves upon fresh external telemetry & sets external hardware lease active
+        var hustId = fireSt.AsLong("id");
+        var staleSeen = DateTime.UtcNow.AddSeconds(-60).ToString("yyyy-MM-ddTHH:mm:ssZ");
+        _app.StationRepo.UpdateStationState(hustId, status: StationStatuses.Online, fireSuppressionOn: false, lastSeenAt: staleSeen);
+        _app.IoTService.CheckHeartbeatTimeouts();
+        Assert.Contains(_app.AlertCmdRepo.ListAlerts("OPEN"), a => a.AsString("station_code") == "STN-HUST-01" && a.AsString("alert_type") == "STATION_OFFLINE");
+
+        _app.IoTService.IngestTelemetry("STN-HUST-01", "KEY-HUST-01", new Dictionary<string, object?>
+        {
+            ["cabinet_temp_c"] = 29.0,
+            ["smoke_ppm"] = 15.0,
+        }, isExternalHardware: true);
+        Assert.True(_app.IoTService.IsExternalHardwareActive("STN-HUST-01"));
+        Assert.DoesNotContain(_app.AlertCmdRepo.ListAlerts("OPEN"), a => a.AsString("station_code") == "STN-HUST-01" && a.AsString("alert_type") == "STATION_OFFLINE");
+    }
 }

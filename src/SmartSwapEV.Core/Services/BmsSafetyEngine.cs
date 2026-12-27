@@ -44,6 +44,17 @@ public sealed class BmsSafetyEngine
         return alert;
     }
 
+    private Dictionary<string, object?>? IssueDedupCommand(
+        long stationId,
+        string commandType,
+        int? slotNumber,
+        IDictionary<string, object?> payload)
+    {
+        if (_alertCmdRepo.HasPendingCommand(stationId, commandType, slotNumber))
+            return null;
+        return _alertCmdRepo.CreateCommand(stationId, commandType, slotNumber, payload, "BMS_SAFETY_ENGINE");
+    }
+
     public Dictionary<string, object?> EvaluateStationTelemetry(
         IDictionary<string, object?> station,
         IDictionary<string, object?> rule,
@@ -85,6 +96,8 @@ public sealed class BmsSafetyEngine
             var soh = sr.AsDouble("soh", 95.0);
             var cellDeltaMv = sr.AsDouble("cell_delta_mv", 15.0);
             var bmsReported = sr.AsString("bms_status", BmsStatuses.Ok);
+            var prevSlotStatus = slot.AsString("status");
+            var chargerWasOn = slot.AsBool("charger_on") || (sr.ContainsKey("charger_on") && sr.AsBool("charger_on"));
 
             if (slotTemp >= maxTempCrit)
             {
@@ -105,9 +118,13 @@ public sealed class BmsSafetyEngine
                     slotTemp,
                     maxTempCrit);
                 if (alert is not null) newAlerts.Add(alert);
-                issuedCommands.Add(_alertCmdRepo.CreateCommand(
-                    stationId, CommandTypes.QuarantineSlot, slotNum,
-                    new Dictionary<string, object?> { ["reason"] = "OVERTEMP_CRITICAL" }, "BMS_SAFETY_ENGINE"));
+                if (prevSlotStatus != SlotStatuses.Quarantine)
+                {
+                    var qCmd = IssueDedupCommand(
+                        stationId, CommandTypes.QuarantineSlot, slotNum,
+                        new Dictionary<string, object?> { ["reason"] = "OVERTEMP_CRITICAL" });
+                    if (qCmd is not null) issuedCommands.Add(qCmd);
+                }
                 continue;
             }
 
@@ -141,8 +158,7 @@ public sealed class BmsSafetyEngine
             {
                 var (statusVal, msg, mVal, tVal) = bmsIssue.Value;
                 _batteryRepo.UpdateBattery(batId.Value, new Dictionary<string, object?> { ["bms_status"] = statusVal });
-                var curSlotStatus = slot.AsString("status");
-                if (curSlotStatus is not (SlotStatuses.Quarantine or SlotStatuses.Reserved))
+                if (prevSlotStatus is not (SlotStatuses.Quarantine or SlotStatuses.Reserved))
                 {
                     _stationRepo.UpdateSlot(slot.AsLong("id"), new Dictionary<string, object?>
                     {
@@ -154,9 +170,13 @@ public sealed class BmsSafetyEngine
                     stationId, $"BMS_{statusVal}", AlertSeverities.Warning, msg,
                     slot.AsLong("id"), batId.Value, mVal, tVal);
                 if (alert is not null) newAlerts.Add(alert);
-                issuedCommands.Add(_alertCmdRepo.CreateCommand(
-                    stationId, CommandTypes.SetCharger, slotNum,
-                    new Dictionary<string, object?> { ["charger_on"] = false }, "BMS_SAFETY_ENGINE"));
+                if (chargerWasOn)
+                {
+                    var cCmd = IssueDedupCommand(
+                        stationId, CommandTypes.SetCharger, slotNum,
+                        new Dictionary<string, object?> { ["charger_on"] = false });
+                    if (cCmd is not null) issuedCommands.Add(cCmd);
+                }
             }
         }
 
@@ -164,6 +184,9 @@ public sealed class BmsSafetyEngine
         var isCritSmoke = smokePpm >= maxSmokeCrit;
         if (isCritTemp || isCritSmoke)
         {
+            var wasFanOn = station.AsBool("fan_on");
+            var wasFireOn = station.AsBool("fire_suppression_on");
+
             _stationRepo.UpdateStationState(
                 stationId,
                 status: StationStatuses.Emergency,
@@ -192,11 +215,15 @@ public sealed class BmsSafetyEngine
                 if (alert is not null) newAlerts.Add(alert);
             }
 
+            var anyChargerOn = slotReports.Any(sr => sr.ContainsKey("charger_on") && sr.AsBool("charger_on"));
             foreach (var slot in _stationRepo.ListSlotsForStation(stationId))
             {
                 var sid = slot.AsLong("id");
                 if (slot.AsBool("charger_on"))
+                {
+                    anyChargerOn = true;
                     _stationRepo.UpdateSlot(sid, new Dictionary<string, object?> { ["charger_on"] = false });
+                }
                 if (hottestSlot is not null && sid == hottestSlot.AsLong("id"))
                 {
                     _stationRepo.UpdateSlot(sid, new Dictionary<string, object?>
@@ -207,18 +234,31 @@ public sealed class BmsSafetyEngine
                     });
                 }
             }
-            issuedCommands.Add(_alertCmdRepo.CreateCommand(
-                stationId, CommandTypes.SetCharger, null,
-                new Dictionary<string, object?> { ["charger_on"] = false, ["all_slots"] = true }, "BMS_SAFETY_ENGINE"));
-            issuedCommands.Add(_alertCmdRepo.CreateCommand(
-                stationId, CommandTypes.SetFan, null,
-                new Dictionary<string, object?> { ["fan_on"] = true }, "BMS_SAFETY_ENGINE"));
-            issuedCommands.Add(_alertCmdRepo.CreateCommand(
-                stationId, CommandTypes.TriggerFireSuppression, null,
-                new Dictionary<string, object?> { ["active"] = true }, "BMS_SAFETY_ENGINE"));
+            if (anyChargerOn)
+            {
+                var cutCmd = IssueDedupCommand(
+                    stationId, CommandTypes.SetCharger, null,
+                    new Dictionary<string, object?> { ["charger_on"] = false, ["all_slots"] = true });
+                if (cutCmd is not null) issuedCommands.Add(cutCmd);
+            }
+            if (!wasFanOn)
+            {
+                var fanCmd = IssueDedupCommand(
+                    stationId, CommandTypes.SetFan, null,
+                    new Dictionary<string, object?> { ["fan_on"] = true });
+                if (fanCmd is not null) issuedCommands.Add(fanCmd);
+            }
+            if (!wasFireOn)
+            {
+                var fireCmd = IssueDedupCommand(
+                    stationId, CommandTypes.TriggerFireSuppression, null,
+                    new Dictionary<string, object?> { ["active"] = true });
+                if (fireCmd is not null) issuedCommands.Add(fireCmd);
+            }
         }
         else if (cabinetTempC >= maxTempWarn || smokePpm >= maxSmokeWarn)
         {
+            var wasFanOn = station.AsBool("fan_on");
             _stationRepo.UpdateStationState(stationId, fanOn: true);
             if (cabinetTempC >= maxTempWarn)
             {
@@ -240,9 +280,13 @@ public sealed class BmsSafetyEngine
                     metricValue: smokePpm, thresholdValue: maxSmokeWarn);
                 if (alert is not null) newAlerts.Add(alert);
             }
-            issuedCommands.Add(_alertCmdRepo.CreateCommand(
-                stationId, CommandTypes.SetFan, null,
-                new Dictionary<string, object?> { ["fan_on"] = true }, "BMS_SAFETY_ENGINE"));
+            if (!wasFanOn)
+            {
+                var fanCmd = IssueDedupCommand(
+                    stationId, CommandTypes.SetFan, null,
+                    new Dictionary<string, object?> { ["fan_on"] = true });
+                if (fanCmd is not null) issuedCommands.Add(fanCmd);
+            }
         }
 
         return new Dictionary<string, object?>

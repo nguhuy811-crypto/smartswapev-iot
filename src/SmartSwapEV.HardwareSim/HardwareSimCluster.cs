@@ -51,10 +51,22 @@ public sealed class HardwareSimCluster
         return st;
     }
 
-    public void TickOnce()
+    public void HydrateFromStations(IEnumerable<Dictionary<string, object?>> dbStations)
+    {
+        foreach (var dbSt in dbStations)
+        {
+            var code = dbSt.AsString("station_code");
+            if (Stations.TryGetValue(code, out var st))
+                st.HydrateFromStation(dbSt);
+        }
+    }
+
+    public void TickOnce(Func<string, bool>? isExternalHardwareActive = null)
     {
         foreach (var st in Stations.Values)
         {
+            if (isExternalHardwareActive is not null && isExternalHardwareActive(st.StationCode))
+                continue;
             st.StepPhysics();
             st.SyncWithBackend(Gateway);
         }

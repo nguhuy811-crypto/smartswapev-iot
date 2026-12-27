@@ -8,44 +8,61 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=20261216" />
+  <link rel="stylesheet" href="./style.css?v=20261227b" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-brand">
       <img src="/img/logo.svg" alt="SmartSwapEV" class="sim-logo" />
       <div>
-        <h1>TẦNG 1: PHẦN CỨNG &amp; MÔ PHỎNG TỦ ĐỔI PIN ESP32</h1>
-        <p class="subtitle">MFRC522 RFID • CAN-Bus BMS • Khóa Solenoid 6 Ngăn • Cảm biến Nhiệt/Khói &amp; Edge Fail-Safe</p>
+        <h1>TẦNG 1: PHẦN CỨNG &amp; BÀN MÔ PHỎNG TỦ ĐỔI PIN ESP32</h1>
+        <p class="subtitle">LCD 20×4 I2C • 2×74HC595 Shift Register • Công tắc Cửa 6 Ngăn • DHT22/MQ-2 &amp; Edge Fail-Safe</p>
       </div>
     </div>
     <div class="station-switch">
-      <label for="stationSelect">Chọn tủ phần cứng:</label>
+      <label for="stationSelect">Chọn tủ:</label>
       <select id="stationSelect" onchange="selectStation(this.value)">
         <option value="STN-HUST-01">STN-HUST-01 (Bách Khoa)</option>
         <option value="STN-CG-02">STN-CG-02 (Cầu Giấy)</option>
       </select>
       <span id="wifiBadge" class="badge badge-ok">WiFi: ĐÃ KẾT NỐI</span>
+      <a class="btn btn-secondary nav-back" href="https://wokwi.com/projects/484569112219097089" target="_blank" rel="noopener">Mạch Wokwi ESP32</a>
+      <a class="btn btn-secondary nav-back" href="/">← Về App Quản trị / Khách</a>
     </div>
   </header>
 
   <main class="layout">
-    <section class="panel">
+    <section class="panel main-cab-panel">
       <div class="panel-head">
         <h2 id="stationTitle">Trạng thái Tủ Đổi Pin</h2>
         <div id="cabinetPills" class="pills"></div>
       </div>
 
+      <div class="hw-hero-grid">
+        <div class="lcd-chassis">
+          <div class="lcd-label">MÀN HÌNH LCD I2C 20×4 (0x27 · GPIO21/22)</div>
+          <pre id="lcdScreen" class="lcd-screen">SmartSwapEV IoT     
+Dang tai trang thai 
+                    
+                    </pre>
+        </div>
+
+        <div class="switchboard-box">
+          <div class="sb-title">BẢNG CÔNG TẮC &amp; TRẠNG THÁI CHÂN GPIO</div>
+          <div id="switchboard" class="switchboard-grid"></div>
+        </div>
+      </div>
+
       <div class="metrics-bar" id="cabinetMetrics"></div>
 
-      <h3 class="section-title">6 Ngăn Tủ Đổi Pin (Khóa Solenoid • Sạc • CAN BMS)</h3>
+      <h3 class="section-title">6 Ngăn Tủ Đổi Pin (LED Khóa M1..M6 • LED Sạc C1..C6 • Công tắc Cửa/Khóa/Sạc)</h3>
       <div class="slots-grid" id="slotsGrid"></div>
     </section>
 
     <aside class="sidebar">
       <section class="panel">
         <h2>1. Đầu đọc Thẻ RFID (MFRC522) &amp; Đổi Pin Vật lý</h2>
-        <p class="hint">Quẹt thẻ RFID để mở phiên đổi pin trực tiếp trên tủ, hoặc thao tác cửa ngăn khi có phiên QR/RFID.</p>
+        <p class="hint">Quẹt thẻ RFID để mở khóa ngăn trả, sau đó gạt công tắc <b>Cửa</b> trên ngăn (hoặc bấm nút) để đút/lấy pin.</p>
         <div class="btn-row">
           <button class="btn btn-primary" onclick="tapRfid('A1B2C3D4')">Quẹt thẻ Rider01 (A1B2C3D4)</button>
           <button class="btn btn-secondary" onclick="tapRfid('E5F60718')">Quẹt thẻ Rider02 (E5F60718)</button>
@@ -68,42 +85,83 @@
             2. Lấy pin đầy &amp; Thanh toán
           </button>
         </div>
-        <div class="checkbox-row">
-          <label><input type="checkbox" id="chkFaultyReturn" /> Giả lập pin trả lại bị lỗi BMS (lệch cell 185mV)</label>
+        <div class="bms-profile-row">
+          <label for="bmsReturnProfile">Trạng thái pin cũ khi đưa vào:</label>
+          <select id="bmsReturnProfile">
+            <option value="normal">Pin bình thường (Đạt BMS)</option>
+            <option value="cell">Lỗi lệch cell (ΔV = 185mV → Từ chối &amp; Hoàn tiền)</option>
+            <option value="overtemp">Lỗi quá nhiệt (64°C → Từ chối &amp; Hoàn tiền)</option>
+            <option value="soh">Lỗi chai pin (SoH = 65% → Từ chối &amp; Hoàn tiền)</option>
+          </select>
         </div>
       </section>
 
       <section class="panel">
-        <h2>2. Tiêm Lỗi &amp; Kịch bản Kiểm thử An toàn</h2>
+        <h2>2. Cảm biến Trực tiếp (DHT22 / MQ-2) &amp; Tiêm Lỗi</h2>
         <div class="fault-controls">
-          <label>Ngăn áp dụng lỗi:
-            <select id="faultSlotSelect">
-              <option value="1">Ngăn #1</option>
-              <option value="2">Ngăn #2</option>
-              <option value="3">Ngăn #3</option>
-              <option value="4" selected>Ngăn #4</option>
-              <option value="5">Ngăn #5</option>
-              <option value="6">Ngăn #6</option>
-            </select>
-          </label>
+          <label for="faultSlotSelect">Ngăn tác động:</label>
+          <select id="faultSlotSelect" onchange="syncSlidersFromState(true)">
+            <option value="1">Ngăn #1</option>
+            <option value="2">Ngăn #2</option>
+            <option value="3">Ngăn #3</option>
+            <option value="4" selected>Ngăn #4</option>
+            <option value="5">Ngăn #5</option>
+            <option value="6">Ngăn #6</option>
+          </select>
         </div>
+
+        <div class="slider-panel">
+          <div class="slider-item">
+            <div class="slider-head">
+              <span>Nhiệt độ tủ DHT22 (GPIO 4)</span>
+              <strong id="valCabTemp">28.8 °C</strong>
+            </div>
+            <input id="rngCabTemp" type="range" min="20" max="85" step="0.5" value="28.8"
+              oninput="onSensorInput('cab')" onchange="applySensors()" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-head">
+              <span>Khói MQ-2 (GPIO 34)</span>
+              <strong id="valSmoke">16 ppm</strong>
+            </div>
+            <input id="rngSmoke" type="range" min="10" max="600" step="5" value="16"
+              oninput="onSensorInput('smoke')" onchange="applySensors()" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-head">
+              <span>Nhiệt ngăn đang chọn</span>
+              <strong id="valSlotTemp">34.2 °C</strong>
+            </div>
+            <input id="rngSlotTemp" type="range" min="20" max="85" step="0.5" value="34.2"
+              oninput="onSensorInput('slot')" onchange="applySensors()" />
+          </div>
+          <div class="slider-foot">
+            <span id="thresholdHint" class="threshold-hint">Ngưỡng Cảnh báo: 48°C / 200ppm · Khẩn cấp: 60°C / 380ppm</span>
+            <button id="btnApplySensors" class="btn btn-primary btn-sm" onclick="applySensors()">Áp dụng cảm biến</button>
+          </div>
+        </div>
+
         <div class="btn-grid">
-          <button class="btn btn-danger" onclick="injectScenario('thermal_runaway')">Tiêm Quá nhiệt / Cháy nổ</button>
-          <button class="btn btn-warn" onclick="injectScenario('bms_fault')">Tiêm Lỗi BMS / Lệch Cell</button>
-          <button class="btn btn-dark" onclick="injectScenario('wifi_loss')">Ngắt WiFi (Test Edge Fail-Safe)</button>
-          <button class="btn btn-secondary" onclick="injectScenario('restore_wifi')">Khôi phục WiFi</button>
-          <button class="btn btn-success" style="grid-column: span 2;" onclick="injectScenario('normal')">Đưa Cảm biến về Bình thường</button>
+          <button class="btn btn-danger" onclick="injectScenario('thermal_runaway')">Cháy pin (Thermal Runaway)</button>
+          <button class="btn btn-warn" onclick="injectScenario('overheat_warning')">Quá nhiệt nhẹ (51°C)</button>
+          <button class="btn btn-warn" onclick="injectScenario('smoke_warning')">Khói nhẹ (245ppm)</button>
+          <button class="btn btn-warn" onclick="injectScenario('bms_fault')">Lỗi BMS / Lệch Cell</button>
+          <button class="btn btn-dark" onclick="injectScenario('wifi_loss')">Ngắt WiFi (Edge Test)</button>
+          <button class="btn btn-success" onclick="injectScenario('normal')">Khôi phục chuẩn</button>
         </div>
         <p id="actionFeedback" class="feedback"></p>
       </section>
 
       <section class="panel">
-        <h2>3. ESP32 Serial Monitor (115200 baud)</h2>
-        <pre id="serialMonitor" class="serial"></pre>
+        <div class="panel-head" style="margin-bottom: 8px;">
+          <h2 style="margin: 0;">3. ESP32 Serial Monitor (115200 baud)</h2>
+          <button class="btn btn-dark btn-sm" onclick="clearLogs()">Xóa log</button>
+        </div>
+        <div id="serialMonitor" class="serial"></div>
       </section>
     </aside>
   </main>
 
-  <script src="./sim_ui.js"></script>
+  <script src="./sim_ui.js?v=20261227b"></script>
 </body>
 </html>

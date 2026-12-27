@@ -92,6 +92,20 @@ public sealed class AlertCommandRepository
             "UPDATE alerts SET status = 'RESOLVED', resolved_by = @p0, resolved_at = @p1 WHERE station_id = @p2 AND status IN ('OPEN', 'ACKNOWLEDGED')",
             userId, CryptoHelper.UtcNowIso(), stationId);
 
+    public int ResolveAlertsByType(long stationId, string alertType, long? userId = null) =>
+        _db.Execute(
+            "UPDATE alerts SET status = 'RESOLVED', resolved_by = @p0, resolved_at = @p1 WHERE station_id = @p2 AND alert_type = @p3 AND status IN ('OPEN', 'ACKNOWLEDGED')",
+            userId, CryptoHelper.UtcNowIso(), stationId, alertType);
+
+    public bool HasPendingCommand(long stationId, string commandType, int? slotNumber = null) =>
+        slotNumber is null
+            ? _db.QueryOne(
+                "SELECT 1 AS x FROM commands WHERE station_id = @p0 AND command_type = @p1 AND slot_number IS NULL AND status = 'PENDING' LIMIT 1",
+                stationId, commandType) is not null
+            : _db.QueryOne(
+                "SELECT 1 AS x FROM commands WHERE station_id = @p0 AND command_type = @p1 AND slot_number = @p2 AND status = 'PENDING' LIMIT 1",
+                stationId, commandType, slotNumber.Value) is not null;
+
     public Dictionary<string, object?> CreateCommand(
         long stationId, string commandType, int? slotNumber = null,
         IDictionary<string, object?>? payload = null, string issuedBy = "SYSTEM")

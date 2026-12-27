@@ -1,0 +1,4 @@
+LiquidCrystal I2C
+ArduinoJson
+DHT sensor library
+Adafruit Unified Sensor

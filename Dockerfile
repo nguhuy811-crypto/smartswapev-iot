@@ -18,7 +18,7 @@ COPY --from=build /app/publish ./
 
 ENV PORT=3000 \
     SMARTSWAP_DATA_DIR=/data \
-    BLOCK_IOT_PROXY=1
+    BLOCK_IOT_PROXY=0
 
 RUN mkdir -p /data
 EXPOSE 3000

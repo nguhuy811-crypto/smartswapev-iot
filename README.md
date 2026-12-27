@@ -20,4 +20,5 @@ Giải pháp phần mềm IoT 3 tầng viết hoàn toàn bằng **C# (.NET 10)*
 ## Tài khoản kiểm thử
 - **Admin NOC:** `admin@gmail.com` / `admin`
 - **Khách hàng mẫu:** `0912345678` / `rider123` (Khoa) · `0987654321` / `rider123` (Hà)
-- Hoặc nhấn **🚀 Dùng thử ngay** / tự đăng ký tài khoản mới.
+- Hoặc tự đăng ký tài khoản khách hàng mới (kèm nhập mã pin xe 1 lần ban đầu).
+- **Mạch Wokwi ESP32 công khai:** https://wokwi.com/projects/484569112219097089 (`esp32-wokwi/`)
